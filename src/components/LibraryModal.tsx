@@ -1,6 +1,7 @@
-import { BookOpen, FileText, Search, Trash2, X } from 'lucide-react';
+import { FileText, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SavedDocument, SourceType } from '../../shared/types';
+import { Logo } from './Logo';
 
 interface LibraryModalProps {
   docs: SavedDocument[];
@@ -96,7 +97,7 @@ export function LibraryModal({
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <div className="flex items-center gap-2.5">
-            <BookOpen className="h-5 w-5" style={{ color: 'var(--accent)' }} />
+            <Logo className="h-5 w-5 text-[var(--accent)]" />
             <h2 className="text-base font-semibold tracking-tight">Reading Library</h2>
             <span
               className="rounded-full px-2 py-0.5 font-mono text-xs"

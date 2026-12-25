@@ -1,5 +1,4 @@
 import {
-  BookOpen,
   ChevronRight,
   ClipboardPaste,
   FileText,
@@ -19,6 +18,7 @@ import type {
 import { createDocumentFromPaste, parseUploadedFile } from '../lib/parseDocument';
 import { SAMPLE_STORY } from '../lib/sampleText';
 import { LibraryModal } from './LibraryModal';
+import { Logo } from './Logo';
 
 interface IngestViewProps {
   recentDocs: SavedDocument[];
@@ -195,7 +195,7 @@ export function IngestView({
                 color: 'var(--accent)',
               }}
             >
-              <BookOpen className="h-5 w-5" />
+              <Logo className="h-6 w-6" />
             </div>
             <div>
               <h1 className="text-base font-semibold tracking-tight">Kokoro Read</h1>
