@@ -121,7 +121,7 @@ export function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="animate-popover-in reader-scroll max-h-[86vh] w-full max-w-lg overflow-y-auto rounded-3xl border p-5 sm:p-6"
+        className="animate-popover-in flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-strong)',
@@ -132,7 +132,7 @@ export function SettingsModal({
       >
         {/* Header */}
         <div
-          className="mb-5 flex items-center justify-between border-b pb-3.5"
+          className="flex shrink-0 items-center justify-between border-b px-5 py-4 sm:px-6"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <div className="flex items-center gap-2.5">
@@ -150,7 +150,7 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="space-y-6 text-sm">
+        <div className="reader-scroll flex-1 space-y-6 overflow-y-auto px-5 py-5 text-sm sm:px-6">
           {/* Voices */}
           <section className="space-y-3">
             <h3

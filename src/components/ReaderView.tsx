@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
   Download,
   Loader2,
   Pause,
@@ -35,6 +36,7 @@ interface ReaderViewProps {
   onUpdatePrefs: (patch: Partial<ReaderPreferences>) => void;
   onProgressChange: (chapterIndex: number, wordIndex: number) => void;
   onEditChapter: (chapterIndex: number, title: string, rawText: string) => void;
+  onPasteNextChapter: (rawText: string) => void;
   onOpenSettings: () => void;
   onClose: () => void;
 }
@@ -57,6 +59,7 @@ export function ReaderView({
   onUpdatePrefs,
   onProgressChange,
   onEditChapter,
+  onPasteNextChapter,
   onOpenSettings,
   onClose,
 }: ReaderViewProps) {
@@ -72,6 +75,8 @@ export function ReaderView({
   );
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [pasteNotice, setPasteNotice] = useState<string | null>(null);
+  const [showManualPasteBox, setShowManualPasteBox] = useState(false);
   const [currentWordDisplay, setCurrentWordDisplay] = useState<number>(
     chapterIndex === doc.currentChapterIndex ? doc.currentWordIndex : 0,
   );
@@ -448,6 +453,32 @@ export function ReaderView({
     onProgressChange(nextIdx, 0);
   };
 
+  const submitNextChapterText = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setPasteNotice('Clipboard is empty — copy the next chapter first.');
+      return;
+    }
+    if (trimmed === chapter.rawText.trim()) {
+      setPasteNotice('Clipboard still has this chapter — copy the next one first.');
+      return;
+    }
+    setPasteNotice(null);
+    setShowManualPasteBox(false);
+    onPasteNextChapter(trimmed);
+  };
+
+  const handlePasteNextChapter = async () => {
+    setPasteNotice(null);
+    try {
+      const clip = await navigator.clipboard.readText();
+      submitNextChapterText(clip);
+    } catch {
+      setShowManualPasteBox(true);
+      setPasteNotice('Clipboard permission blocked — press Ctrl+V below.');
+    }
+  };
+
   return (
     <div
       className="relative flex h-full flex-col overflow-hidden"
@@ -704,13 +735,16 @@ export function ReaderView({
             return <p key={block.index}>{content}</p>;
           })}
 
-          {/* End of chapter gentle action */}
-          {chapterIndex < doc.chapters.length - 1 && (
-            <div className="pt-8 text-center">
+          {/* End of chapter action */}
+          <div
+            className="pt-10 text-center"
+            style={{ fontFamily: '"Inter", system-ui, sans-serif' }}
+          >
+            {chapterIndex < doc.chapters.length - 1 ? (
               <button
                 type="button"
-                onClick={() => switchChapter(chapterIndex + 1)}
-                className="inline-flex items-center gap-2 rounded-full border px-5 py-2 text-sm font-medium transition hover:opacity-85"
+                onClick={() => switchChapter(chapterIndex + 1, true)}
+                className="inline-flex items-center gap-2 rounded-full border px-5 py-2.5 text-sm font-medium transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
                 style={{
                   borderColor: 'var(--border-strong)',
                   backgroundColor: 'var(--bg-surface)',
@@ -720,8 +754,51 @@ export function ReaderView({
                 <span>Next chapter: {doc.chapters[chapterIndex + 1].title}</span>
                 <ChevronRight className="h-4 w-4" />
               </button>
-            </div>
-          )}
+            ) : (
+              <div className="flex flex-col items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => void handlePasteNextChapter()}
+                  className="inline-flex items-center gap-2 rounded-full border px-5 py-2.5 text-sm font-medium transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  style={{
+                    borderColor: 'var(--border-strong)',
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--text-ui)',
+                  }}
+                >
+                  <ClipboardPaste className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+                  <span>Paste next chapter</span>
+                </button>
+
+                {showManualPasteBox && (
+                  <textarea
+                    autoFocus
+                    rows={2}
+                    placeholder="Press Ctrl+V here to load and play the next chapter…"
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData.getData('text/plain');
+                      if (pasted.trim()) {
+                        e.preventDefault();
+                        submitNextChapterText(pasted);
+                      }
+                    }}
+                    className="w-full max-w-md resize-none rounded-xl border px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-ui)',
+                    }}
+                  />
+                )}
+
+                {pasteNotice && (
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {pasteNotice}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         </article>
       </main>
 

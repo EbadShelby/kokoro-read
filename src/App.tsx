@@ -10,7 +10,10 @@ import { ReaderView } from './components/ReaderView';
 import { SettingsModal } from './components/SettingsModal';
 import { fetchHealth, fetchVoices } from './lib/api';
 import { buildChapterFromBlocks } from './lib/chunker';
-import { parseTextOrMarkdownToBlocks } from './lib/parseDocument';
+import {
+  createDocumentFromPaste,
+  parseTextOrMarkdownToBlocks,
+} from './lib/parseDocument';
 import {
   clearAllSavedDocuments,
   computeDocumentHash,
@@ -151,6 +154,17 @@ export default function App() {
     [],
   );
 
+  const handlePasteNextChapter = useCallback(
+    async (rawText: string) => {
+      const nextDoc = createDocumentFromPaste(rawText);
+      setAutoStartPlayback(true);
+      setActiveDoc(nextDoc);
+      await upsertSavedDocument(nextDoc);
+      setRecentDocs(await listSavedDocuments());
+    },
+    [],
+  );
+
   const handleDeleteDocument = useCallback(async (id: string) => {
     await deleteSavedDocument(id);
     setRecentDocs(await listSavedDocuments());
@@ -165,6 +179,7 @@ export default function App() {
     <>
       {activeDoc ? (
         <ReaderView
+          key={activeDoc.id}
           document={activeDoc}
           prefs={prefs}
           voices={voices}
@@ -172,6 +187,7 @@ export default function App() {
           onUpdatePrefs={handleUpdatePrefs}
           onProgressChange={handleProgressChange}
           onEditChapter={handleEditChapter}
+          onPasteNextChapter={(text) => void handlePasteNextChapter(text)}
           onOpenSettings={() => setSettingsOpen(true)}
           onClose={() => {
             setActiveDoc(null);

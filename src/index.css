@@ -309,11 +309,12 @@ body,
 
 /* Subtle custom scrollbars matching theme */
 .reader-scroll::-webkit-scrollbar {
-  width: 8px;
+  width: 6px;
 }
 
 .reader-scroll::-webkit-scrollbar-track {
   background: transparent;
+  margin: 10px 0;
 }
 
 .reader-scroll::-webkit-scrollbar-thumb {

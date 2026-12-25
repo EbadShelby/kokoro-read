@@ -10,6 +10,7 @@ import {
 } from '../lib/exportAudio';
 import { buildVoiceSpec } from '../lib/storage';
 import { formatVoiceLabel } from '../lib/voices';
+import { ToggleSwitch } from './ToggleSwitch';
 
 interface ExportModalProps {
   chapter: ChapterContent;
@@ -19,7 +20,8 @@ interface ExportModalProps {
 }
 
 export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProps) {
-  const [subtitleFormat, setSubtitleFormat] = useState<SubtitleFormat>('none');
+  const [includeSubtitles, setIncludeSubtitles] = useState(false);
+  const [captionType, setCaptionType] = useState<'srt' | 'vtt'>('srt');
   const [cachedCount, setCachedCount] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
@@ -38,6 +40,12 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
   const voiceDisplay = prefs.blendEnabled
     ? `${formatVoiceLabel(primaryObj, false)} + ${formatVoiceLabel(blendObj, false)}`
     : formatVoiceLabel(primaryObj, false);
+
+  const estMinutes = Math.max(1, Math.round(chapter.totalWords / 165));
+  const fullyCached =
+    cachedCount !== null &&
+    chapter.chunks.length > 0 &&
+    cachedCount >= chapter.chunks.length;
 
   useEffect(() => {
     let cancelled = false;
@@ -73,6 +81,8 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
     setDoneMessage(null);
     setProgress({ completed: 0, total: chapter.chunks.length, cachedHits: 0 });
 
+    const subtitleFormat: SubtitleFormat = includeSubtitles ? captionType : 'none';
+
     try {
       const result = await exportChapterAudio({
         chapter,
@@ -87,7 +97,9 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
 
       if (result.subtitleText && result.subtitleFormat !== 'none') {
         const subMime =
-          result.subtitleFormat === 'vtt' ? 'text/vtt;charset=utf-8' : 'text/plain;charset=utf-8';
+          result.subtitleFormat === 'vtt'
+            ? 'text/vtt;charset=utf-8'
+            : 'text/plain;charset=utf-8';
         const subBlob = new Blob([result.subtitleText], { type: subMime });
         setTimeout(() => {
           triggerBlobDownload(subBlob, `${result.baseFileName}.${result.subtitleFormat}`);
@@ -97,8 +109,8 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
       const mins = Math.floor(result.totalDurationSeconds / 60);
       const secs = Math.round(result.totalDurationSeconds % 60);
       setDoneMessage(
-        `Exported ${mins}m ${String(secs).padStart(2, '0')}s MP3${
-          result.subtitleFormat !== 'none' ? ` + .${result.subtitleFormat}` : ''
+        `Saved ${mins}m ${String(secs).padStart(2, '0')}s audio${
+          result.subtitleFormat !== 'none' ? ' + captions' : ''
         }`,
       );
       setCachedCount(chapter.chunks.length);
@@ -143,7 +155,7 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
         >
           <div className="flex items-center gap-2.5">
             <Download className="h-5 w-5" style={{ color: 'var(--accent)' }} />
-            <h2 className="text-base font-semibold tracking-tight">Export Audio</h2>
+            <h2 className="text-base font-semibold tracking-tight">Download Audio</h2>
           </div>
           <button
             type="button"
@@ -151,13 +163,14 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
             onClick={onClose}
             className="flex h-8 w-8 items-center justify-center rounded-full transition hover:bg-white/10 disabled:opacity-30"
             style={{ color: 'var(--text-muted)' }}
-            aria-label="Close export dialog"
+            aria-label="Close download dialog"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="space-y-4 text-sm">
+          {/* Chapter Summary */}
           <div
             className="rounded-2xl border p-3.5 text-xs"
             style={{
@@ -166,64 +179,120 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
             }}
           >
             <div className="truncate text-sm font-medium">{chapter.title}</div>
-            <div className="mt-1.5 flex flex-wrap gap-x-2 gap-y-1" style={{ color: 'var(--text-muted)' }}>
+            <div
+              className="mt-1.5 flex flex-wrap gap-x-2 gap-y-1"
+              style={{ color: 'var(--text-muted)' }}
+            >
               <span>Voice: {voiceDisplay}</span>
               <span>·</span>
-              <span>{chapter.chunks.length} segments</span>
-              {cachedCount !== null && (
+              <span>~{estMinutes} min MP3</span>
+              {fullyCached && (
                 <>
                   <span>·</span>
-                  <span style={{ color: 'var(--accent)' }}>
-                    {cachedCount}/{chapter.chunks.length} cached
-                  </span>
+                  <span style={{ color: 'var(--accent)' }}>Ready instantly</span>
                 </>
               )}
             </div>
           </div>
 
-          {/* Subtitle format selector */}
-          <div>
-            <div className="mb-1.5 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-              Synchronized subtitles
+          {/* Friendly Optional Subtitles Toggle */}
+          <div
+            className="rounded-2xl border p-3.5"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-sm font-medium">Include subtitles</div>
+                <div className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Also download a captions file so media players can show text as it plays
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={includeSubtitles}
+                onChange={(checked) => {
+                  if (!exporting) setIncludeSubtitles(checked);
+                }}
+                ariaLabel="Include subtitles"
+              />
             </div>
-            <div
-              className="grid grid-cols-3 gap-1 rounded-xl p-1"
-              style={{ backgroundColor: 'var(--bg-canvas)' }}
-            >
-              {(
-                [
-                  { id: 'none', label: 'MP3 only' },
-                  { id: 'srt', label: 'MP3 + .srt' },
-                  { id: 'vtt', label: 'MP3 + .vtt' },
-                ] as const
-              ).map((opt) => {
-                const active = subtitleFormat === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    disabled={exporting}
-                    onClick={() => setSubtitleFormat(opt.id)}
-                    className="rounded-lg py-1.5 text-xs font-medium transition disabled:opacity-50"
+
+            {includeSubtitles && (
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => setCaptionType('srt')}
+                  className="rounded-xl border p-2.5 text-left transition disabled:opacity-50"
+                  style={{
+                    backgroundColor:
+                      captionType === 'srt' ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                    borderColor:
+                      captionType === 'srt' ? 'var(--accent)' : 'var(--border-subtle)',
+                  }}
+                >
+                  <div
+                    className="text-xs font-semibold"
                     style={{
-                      backgroundColor: active ? 'var(--bg-surface-hover)' : 'transparent',
-                      color: active ? 'var(--accent)' : 'var(--text-muted)',
+                      color: captionType === 'srt' ? 'var(--accent)' : 'var(--text-ui)',
                     }}
                   >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+                    Standard (.srt)
+                  </div>
+                  <div
+                    className="mt-0.5 text-[11px]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    Best for VLC, phones &amp; video apps
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => setCaptionType('vtt')}
+                  className="rounded-xl border p-2.5 text-left transition disabled:opacity-50"
+                  style={{
+                    backgroundColor:
+                      captionType === 'vtt' ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                    borderColor:
+                      captionType === 'vtt' ? 'var(--accent)' : 'var(--border-subtle)',
+                  }}
+                >
+                  <div
+                    className="text-xs font-semibold"
+                    style={{
+                      color: captionType === 'vtt' ? 'var(--accent)' : 'var(--text-ui)',
+                    }}
+                  >
+                    Web (.vtt)
+                  </div>
+                  <div
+                    className="mt-0.5 text-[11px]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    Best for browsers &amp; web players
+                  </div>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Progress */}
           {exporting && progress && (
             <div className="space-y-2 pt-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: 'var(--accent)' }} />
-                  Preparing segment {progress.completed} of {progress.total}…
+                <span
+                  className="inline-flex items-center gap-1.5"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <Loader2
+                    className="h-3.5 w-3.5 animate-spin"
+                    style={{ color: 'var(--accent)' }}
+                  />
+                  Generating audio…
                 </span>
                 <span className="font-mono">{pct}%</span>
               </div>
@@ -259,7 +328,7 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
                 className="rounded-full border px-4 py-2 text-xs font-medium text-red-400 transition hover:bg-red-500/10"
                 style={{ borderColor: 'rgba(239, 68, 68, 0.35)' }}
               >
-                Cancel export
+                Cancel
               </button>
             ) : (
               <>
@@ -284,7 +353,7 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
                   }}
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>Download MP3</span>
+                  <span>{includeSubtitles ? 'Download MP3 + Subtitles' : 'Download MP3'}</span>
                 </button>
               </>
             )}

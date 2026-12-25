@@ -390,22 +390,12 @@ export function IngestView({
         {/* Recent Reads (top 4 in a 2x2 grid + View all modal for the rest) */}
         {visibleRecentDocs.length > 0 && (
           <section className="mt-6">
-            <div className="mb-3 flex items-center justify-between">
-              <h2
-                className="text-xs font-semibold uppercase tracking-wider"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                Continue Reading
-              </h2>
-              {recentDocs.length > 4 && (
-                <span
-                  className="text-xs"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  Showing 4 of {recentDocs.length}
-                </span>
-              )}
-            </div>
+            <h2
+              className="mb-3 text-xs font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Continue Reading
+            </h2>
 
             <div className="grid gap-2.5 sm:grid-cols-2">
               {visibleRecentDocs.map((doc) => {
