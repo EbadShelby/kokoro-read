@@ -350,7 +350,7 @@ export function SettingsModal({
                 Pronunciation Rules
               </h3>
               <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-                Fix flipped names (like Kai Yang → Yang Kai) or mispronounced words across every chapter.
+                Replace mispronounced words or names automatically across all reads.
               </p>
             </div>
 
@@ -369,7 +369,7 @@ export function SettingsModal({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') handleAddRule();
                   }}
-                  placeholder="Text (e.g. Kai Yang)"
+                  placeholder="Word or phrase"
                   className="min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
@@ -388,7 +388,7 @@ export function SettingsModal({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') handleAddRule();
                   }}
-                  placeholder="Speak as (e.g. Yang Kai)"
+                  placeholder="Speak as"
                   className="min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
                   style={{
                     backgroundColor: 'var(--bg-surface)',

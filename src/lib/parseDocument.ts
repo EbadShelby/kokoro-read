@@ -304,6 +304,54 @@ function resolveZipPath(baseDir: string, relativePath: string): string {
   return parts.join('/');
 }
 
+const EPUB_BOILERPLATE_BASENAME =
+  /^(cover|cover[-_]?page|title[-_]?page|toc|nav|navigation|information|info|copyright|colophon|half[-_]?title|front[-_]?matter)$/i;
+
+const EPUB_BOILERPLATE_TITLES = new Set([
+  'cover',
+  'cover page',
+  'title page',
+  'table of contents',
+  'contents',
+  'information',
+  'book information',
+  'copyright',
+  'navigation',
+]);
+
+export function isEpubBoilerplateChapter(meta: {
+  href: string;
+  properties?: string;
+  title: string;
+  rawText?: string;
+  totalWords: number;
+}): boolean {
+  const props = (meta.properties || '').toLowerCase().split(/\s+/);
+  if (props.includes('nav')) return true;
+
+  const fileName = meta.href.split('/').pop() || '';
+  const baseNoExt = fileName.replace(/\.[^.]+$/, '');
+  // WebToEpub prefixes spine files like "0000_Information.xhtml" or "0000_Cover.xhtml"
+  const strippedBase = baseNoExt.replace(/^\d+[-_.]*/, '');
+  const normalizedTitle = meta.title.trim().toLowerCase();
+
+  // WebToEpub's Information page lists every chapter link (can be 800+ words on 50+ chapter EPUBs)
+  if (
+    EPUB_BOILERPLATE_BASENAME.test(strippedBase) ||
+    EPUB_BOILERPLATE_TITLES.has(normalizedTitle)
+  ) {
+    return true;
+  }
+
+  // Fallback check for WebToEpub metadata pages regardless of filename/title
+  const headText = (meta.rawText || '').slice(0, 300);
+  if (/table of contents url:/i.test(headText)) {
+    return true;
+  }
+
+  return false;
+}
+
 async function parseEpubFile(file: File): Promise<SavedDocument> {
   const zip = await JSZip.loadAsync(await file.arrayBuffer());
   const containerXml = await zip.file('META-INF/container.xml')?.async('string');
@@ -334,12 +382,16 @@ async function parseEpubFile(file: File): Promise<SavedDocument> {
     ? rootfilePath.slice(0, rootfilePath.lastIndexOf('/'))
     : '';
 
-  const manifest = new Map<string, { href: string; mediaType: string }>();
+  const manifest = new Map<
+    string,
+    { href: string; mediaType: string; properties: string }
+  >();
   for (const item of Array.from(opfDoc.querySelectorAll('manifest > item'))) {
     const id = item.getAttribute('id');
     const href = item.getAttribute('href');
     const mediaType = item.getAttribute('media-type') || '';
-    if (id && href) manifest.set(id, { href, mediaType });
+    const properties = item.getAttribute('properties') || '';
+    if (id && href) manifest.set(id, { href, mediaType, properties });
   }
 
   const spineIds = Array.from(opfDoc.querySelectorAll('spine > itemref'))
@@ -347,6 +399,7 @@ async function parseEpubFile(file: File): Promise<SavedDocument> {
     .filter((id): id is string => Boolean(id));
 
   const chapters: ChapterContent[] = [];
+  const allNonEmptyChapters: ChapterContent[] = [];
 
   for (let i = 0; i < spineIds.length; i++) {
     const entry = manifest.get(spineIds[i]);
@@ -365,18 +418,38 @@ async function parseEpubFile(file: File): Promise<SavedDocument> {
 
     const { title, blocks } = extractBlocksFromXhtml(xhtml);
     const chapter = buildChapterFromBlocks(
-      `epub-ch-${chapters.length}`,
-      title || `Chapter ${chapters.length + 1}`,
+      `epub-ch-${allNonEmptyChapters.length}`,
+      title || `Chapter ${allNonEmptyChapters.length + 1}`,
       blocks.map((b) => b.runs.map((r) => r.text).join('')).join('\n\n'),
       blocks,
     );
 
-    if (chapter.totalWords >= 3) {
-      chapters.push(chapter);
+    if (chapter.totalWords < 3) continue;
+    allNonEmptyChapters.push(chapter);
+
+    // Yield periodically so large 50+ chapter EPUBs keep the browser UI responsive
+    if (i > 0 && i % 8 === 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
+
+    if (
+      isEpubBoilerplateChapter({
+        href: entry.href,
+        properties: entry.properties,
+        title: chapter.title,
+        rawText: chapter.rawText,
+        totalWords: chapter.totalWords,
+      })
+    ) {
+      continue;
+    }
+
+    chapters.push(chapter);
   }
 
-  if (chapters.length === 0) {
+  const finalChapters = chapters.length > 0 ? chapters : allNonEmptyChapters;
+
+  if (finalChapters.length === 0) {
     throw new Error('No readable text chapters were found in this EPUB.');
   }
 
@@ -388,7 +461,7 @@ async function parseEpubFile(file: File): Promise<SavedDocument> {
     fileName: file.name,
     createdAt: now,
     updatedAt: now,
-    chapters,
+    chapters: finalChapters,
     currentChapterIndex: 0,
     currentWordIndex: 0,
   };

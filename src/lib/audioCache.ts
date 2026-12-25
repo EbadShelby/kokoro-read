@@ -26,6 +26,8 @@ export interface AudioCacheStats {
   totalBytes: number;
 }
 
+let audioDbPromise: Promise<IDBDatabase> | null = null;
+
 export function makeAudioCacheKey(ttsText: string, voiceSpec: string): string {
   const normalized = ttsText.trim();
   let hash = 2166136261;
@@ -46,8 +48,10 @@ export function base64ToArrayBuffer(base64: string): ArrayBuffer {
 }
 
 function openAudioDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (audioDbPromise) return audioDbPromise;
+  audioDbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      audioDbPromise = null;
       reject(new Error('IndexedDB unavailable'));
       return;
     }
@@ -59,9 +63,19 @@ function openAudioDb(): Promise<IDBDatabase> {
         store.createIndex('lastAccessedAt', 'lastAccessedAt', { unique: false });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => {
+        audioDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      audioDbPromise = null;
+      reject(req.error);
+    };
   });
+  return audioDbPromise;
 }
 
 export async function getCachedChunkAudio(

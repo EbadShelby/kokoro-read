@@ -20,13 +20,13 @@ Paste text or Markdown, or drop `.txt`, `.md`, `.epub`, and `.pdf` files to star
 
 ## Features
 
-- **Quick Paste & Uploads:** Paste plain text or Markdown (`Ctrl+V` anywhere), upload `.txt`, `.md`, `.epub` (with chapter switching and auto-advance), or `.pdf` files, and load the next chapter in one click with **Paste next chapter**.
-- **Distraction-Free Reader:** Clean reading canvas with a live remaining read-time pill, chapter progress bar, bottom text fade, smart auto-scroll that pauses when you scroll manually, and compact `⚙` / `Tt` popovers.
-- **Word-Level Sync:** Splits chapters into short sentence chunks, prefetches 3 chunks ahead, and aligns Kokoro word timestamps back to the original formatted text so numbers, quotes, and hyphenated words stay in sync.
-- **Voices, Blending & Pronunciation Rules:** Loads all voices from Kokoro-FastAPI (minimal English names by default, with optional IDs/grades and other languages in Settings), 1-click voice previews, 2-voice Kokoro blending, custom pronunciation rules (like `Kai Yang -> Yang Kai` or `Qi -> Chee`, audio only or screen + audio), and instant speed control (`0.7x` to `2.0x`).
+- **Quick Paste & Uploads:** Paste plain text or Markdown (`Ctrl+V` anywhere), upload `.txt`, `.md`, `.epub` (with chapter switching and auto-advance), or `.pdf` files, and jump straight into your next read in one click with **Paste new text**.
+- **Distraction-Free Reader:** Clean reading canvas with a live remaining read-time pill, reading progress bar, bottom text fade, smart auto-scroll that pauses when you scroll manually, and compact `⚙` / `Tt` popovers.
+- **Word-Level Sync:** Splits text into short sentence chunks, prefetches 3 chunks ahead, and aligns Kokoro word timestamps back to the original formatted text so numbers, quotes, and hyphenated words stay in sync.
+- **Voices, Blending & Pronunciation Rules:** Loads all voices from Kokoro-FastAPI (minimal English names by default, with optional IDs/grades and other languages in Settings), 1-click voice previews, 2-voice Kokoro blending, custom pronunciation rules (audio only or screen + audio), and instant speed control (`0.7x` to `2.0x`).
 - **12 Themes & 10 Reading Fonts:** Warm, Black, Sepia, Light, Catppuccin (*Mocha*, *Macchiato*, *Frappé*, *Latte*), Dracula, Nord, and Gruvbox (*Dark*, *Light*), plus 10 reading fonts (*Inter, Lexend, Atkinson Hyperlegible, Source Sans, Literata, Lora, Merriweather, Newsreader, EB Garamond, JetBrains Mono*) with `Compact / Normal / Relaxed` spacing and `Narrow / Comfortable / Wide` page widths.
-- **Audio Cache & MP3 Export:** Saves synthesized audio in a 150 MB `IndexedDB` LRU cache for instant resume and replay, and exports any chapter as an `.mp3` with optional `.srt` or `.vtt` subtitles.
-- **Local Library & Editor:** Keeps up to 200 recent reads locally with automatic deduplication, a searchable library modal, and a built-in chapter editor/cleaner.
+- **Audio Cache & MP3 Export:** Saves synthesized audio in a 150 MB `IndexedDB` LRU cache for instant resume and replay, and exports any read as an `.mp3` with optional `.srt` or `.vtt` subtitles.
+- **Local Library & Editor:** Keeps up to 200 recent reads locally with automatic deduplication, a searchable library modal, and a built-in text editor/cleaner.
 - **OS Media Controls:** Works with hardware media keys and Linux MPRIS via the browser `Media Session API`.
 
 ## Prerequisites

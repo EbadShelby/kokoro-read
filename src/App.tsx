@@ -20,6 +20,7 @@ import {
   deleteSavedDocument,
   listSavedDocuments,
   loadPreferences,
+  saveDocumentProgress,
   savePreferences,
   upsertSavedDocument,
 } from './lib/storage';
@@ -78,38 +79,25 @@ export default function App() {
   }, []);
 
   const handleOpenDocument = useCallback(
-    async (doc: SavedDocument, autoStart: boolean) => {
+    async (doc: SavedDocument, autoStart: boolean, isNew = true) => {
       setAutoStartPlayback(autoStart);
       setActiveDoc(doc);
-      await upsertSavedDocument(doc);
-      setRecentDocs(await listSavedDocuments());
+      if (isNew) {
+        await upsertSavedDocument(doc);
+      } else {
+        saveDocumentProgress(doc.id, doc.currentChapterIndex, doc.currentWordIndex);
+      }
     },
     [],
   );
 
   const handleProgressChange = useCallback(
     (chapterIndex: number, wordIndex: number) => {
-      setActiveDoc((prev) => {
-        if (!prev) return prev;
-        if (
-          prev.currentChapterIndex === chapterIndex &&
-          prev.currentWordIndex === wordIndex
-        ) {
-          return prev;
-        }
-        const updated: SavedDocument = {
-          ...prev,
-          currentChapterIndex: chapterIndex,
-          currentWordIndex: wordIndex,
-          updatedAt: Date.now(),
-        };
-        void upsertSavedDocument(updated).then(async () => {
-          setRecentDocs(await listSavedDocuments());
-        });
-        return updated;
-      });
+      if (!activeDoc) return;
+      // Fast O(1) progress write — avoids IndexedDB re-writes & React re-renders while reading
+      saveDocumentProgress(activeDoc.id, chapterIndex, wordIndex);
     },
-    [],
+    [activeDoc],
   );
 
   const handleEditChapter = useCallback(
@@ -203,7 +191,7 @@ export default function App() {
           checkingHealth={checkingHealth}
           onRefreshConnection={() => void refreshConnection()}
           onOpenSettings={() => setSettingsOpen(true)}
-          onOpenDocument={(doc, auto) => void handleOpenDocument(doc, auto)}
+          onOpenDocument={(doc, auto, isNew) => void handleOpenDocument(doc, auto, isNew)}
           onDeleteDocument={(id) => void handleDeleteDocument(id)}
         />
       )}

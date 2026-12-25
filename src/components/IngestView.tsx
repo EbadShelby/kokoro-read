@@ -27,7 +27,7 @@ interface IngestViewProps {
   checkingHealth: boolean;
   onRefreshConnection: () => void;
   onOpenSettings: () => void;
-  onOpenDocument: (doc: SavedDocument, autoStart: boolean) => void;
+  onOpenDocument: (doc: SavedDocument, autoStart: boolean, isNew?: boolean) => void;
   onDeleteDocument: (id: string) => void;
 }
 
@@ -76,6 +76,7 @@ export function IngestView({
   const [libraryOpen, setLibraryOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const dragDepthRef = useRef(0);
 
   const visibleRecentDocs = recentDocs.slice(0, 4);
   const remainingDocsCount = Math.max(0, recentDocs.length - 4);
@@ -106,7 +107,7 @@ export function IngestView({
     if (!text.trim()) return;
     setError(null);
     const doc = createDocumentFromPaste(text);
-    onOpenDocument(doc, autoPlay);
+    onOpenDocument(doc, autoPlay, true);
   };
 
   const handlePasteClipboard = async () => {
@@ -119,7 +120,7 @@ export function IngestView({
       setText(clip);
       setError(null);
     } catch {
-      setError('Browser blocked clipboard read — press Ctrl+V directly inside the box.');
+      setError('Clipboard access blocked. Press Ctrl+V directly inside the box.');
     }
   };
 
@@ -130,7 +131,7 @@ export function IngestView({
     setError(null);
     try {
       const doc = await parseUploadedFile(file);
-      onOpenDocument(doc, false);
+      onOpenDocument(doc, false, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to parse file.');
     } finally {
@@ -143,15 +144,22 @@ export function IngestView({
     <div
       className="reader-scroll relative flex h-full flex-col overflow-y-auto"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-ui)' }}
-      onDragOver={(e) => {
+      onDragEnter={(e) => {
         e.preventDefault();
+        dragDepthRef.current += 1;
         setIsDragging(true);
       }}
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
       onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setIsDragging(false);
+        e.preventDefault();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setIsDragging(false);
       }}
       onDrop={(e) => {
         e.preventDefault();
+        dragDepthRef.current = 0;
         setIsDragging(false);
         void handleFiles(e.dataTransfer.files);
       }}
@@ -159,6 +167,10 @@ export function IngestView({
       {/* Drag & Drop Full-Window Overlay */}
       {isDragging && (
         <div
+          onClick={() => {
+            dragDepthRef.current = 0;
+            setIsDragging(false);
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center backdrop-blur-xs"
           style={{ backgroundColor: 'rgba(0, 0, 0, 0.55)' }}
         >
@@ -331,7 +343,7 @@ export function IngestView({
               }
             }}
             rows={8}
-            placeholder="Paste a chapter, article, notes, or Markdown here — or drop a .txt, .md, .epub, or .pdf file anywhere on this page…"
+            placeholder="Paste text or Markdown here, or drop a .txt, .md, .epub, or .pdf file anywhere on this page..."
             className="reader-scroll w-full resize-y rounded-2xl border p-4 text-[15px] leading-relaxed outline-none transition focus:border-[var(--accent)]"
             style={{
               backgroundColor: 'var(--bg-canvas)',
@@ -404,7 +416,7 @@ export function IngestView({
                 return (
                   <div
                     key={doc.id}
-                    onClick={() => onOpenDocument(doc, false)}
+                    onClick={() => onOpenDocument(doc, false, false)}
                     className="group relative flex cursor-pointer flex-col justify-between rounded-2xl border p-3.5 transition hover:border-[var(--accent)]"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
@@ -503,7 +515,7 @@ export function IngestView({
       {libraryOpen && (
         <LibraryModal
           docs={recentDocs}
-          onOpenDocument={(doc) => onOpenDocument(doc, false)}
+          onOpenDocument={(doc) => onOpenDocument(doc, false, false)}
           onDeleteDocument={onDeleteDocument}
           onClose={() => setLibraryOpen(false)}
         />

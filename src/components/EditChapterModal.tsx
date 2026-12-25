@@ -117,7 +117,7 @@ export function EditChapterModal({
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Chapter title"
+              placeholder="Title"
               className="w-full rounded-xl border px-3.5 py-2 text-sm outline-none transition focus:border-[var(--accent)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',

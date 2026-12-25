@@ -477,11 +477,11 @@ export function ReaderView({
   const submitNextChapterText = (raw: string) => {
     const trimmed = raw.trim();
     if (!trimmed) {
-      setPasteNotice('Clipboard is empty — copy the next chapter first.');
+      setPasteNotice('Clipboard is empty. Copy some text first.');
       return;
     }
     if (trimmed === chapter.rawText.trim()) {
-      setPasteNotice('Clipboard still has this chapter — copy the next one first.');
+      setPasteNotice('Clipboard already matches this text. Copy something new first.');
       return;
     }
     setPasteNotice(null);
@@ -496,7 +496,7 @@ export function ReaderView({
       submitNextChapterText(clip);
     } catch {
       setShowManualPasteBox(true);
-      setPasteNotice('Clipboard permission blocked — press Ctrl+V below.');
+      setPasteNotice('Clipboard permission blocked. Press Ctrl+V below.');
     }
   };
 
@@ -788,14 +788,14 @@ export function ReaderView({
                   }}
                 >
                   <ClipboardPaste className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-                  <span>Paste next chapter</span>
+                  <span>Paste new text</span>
                 </button>
 
                 {showManualPasteBox && (
                   <textarea
                     autoFocus
                     rows={2}
-                    placeholder="Press Ctrl+V here to load and play the next chapter…"
+                    placeholder="Press Ctrl+V here to load and read new text..."
                     onPaste={(e) => {
                       const pasted = e.clipboardData.getData('text/plain');
                       if (pasted.trim()) {

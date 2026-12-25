@@ -1,7 +1,51 @@
 import { describe, expect, it } from 'vitest';
-import { createDocumentFromPaste } from '../parseDocument';
+import { createDocumentFromPaste, isEpubBoilerplateChapter } from '../parseDocument';
 
 describe('parseDocument & chunker', () => {
+  it('skips WebToEpub cover/information/TOC boilerplate while keeping real chapters', () => {
+    expect(
+      isEpubBoilerplateChapter({
+        href: 'Text/0000_Information.xhtml',
+        title: 'Information',
+        rawText: 'Information\n\nTable of Contents URL: https://example.com/chapters',
+        totalWords: 900,
+      }),
+    ).toBe(true);
+
+    expect(
+      isEpubBoilerplateChapter({
+        href: 'Text/nav.xhtml',
+        properties: 'nav',
+        title: 'Table of Contents',
+        totalWords: 600,
+      }),
+    ).toBe(true);
+
+    expect(
+      isEpubBoilerplateChapter({
+        href: 'Text/0000_Cover.xhtml',
+        title: 'Cover',
+        totalWords: 5,
+      }),
+    ).toBe(true);
+
+    // Real chapters should never be skipped
+    expect(
+      isEpubBoilerplateChapter({
+        href: 'Text/0001_Chapter_1.xhtml',
+        title: 'Chapter 1: Information Gathering',
+        totalWords: 1400,
+      }),
+    ).toBe(false);
+
+    expect(
+      isEpubBoilerplateChapter({
+        href: 'Text/0001_Prologue.xhtml',
+        title: 'Prologue',
+        totalWords: 120,
+      }),
+    ).toBe(false);
+  });
   it('detects headings, preserves dialogue paragraphs, and assigns sequential global indices', () => {
     const text = `Chapter 1: Prologue\n\n"Wait a second," Mr. Vance said. He looked around.\n\nNothing moved.`;
     const doc = createDocumentFromPaste(text);
