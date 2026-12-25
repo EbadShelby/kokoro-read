@@ -45,6 +45,18 @@ function docProgressPct(doc: SavedDocument): number {
   return Math.min(100, Math.round((doc.currentWordIndex / ch.totalWords) * 100));
 }
 
+function formatRelativeTime(timestamp: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+  return new Date(timestamp).toLocaleDateString();
+}
+
 export function IngestView({
   recentDocs,
   prefs,
@@ -273,7 +285,7 @@ export function IngestView({
                 }}
               >
                 <Upload className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-                <span>{parsingFile ? 'Opening file…' : 'Upload .txt / .md / .epub / .pdf'}</span>
+                <span>{parsingFile ? 'Opening file…' : 'Upload file'}</span>
               </button>
 
               <input
@@ -356,8 +368,11 @@ export function IngestView({
                 type="button"
                 disabled={!text.trim()}
                 onClick={() => handleStartReading(true)}
-                className="inline-flex items-center gap-2 rounded-full px-5 py-2 text-sm font-medium text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35"
-                style={{ backgroundColor: 'var(--accent)' }}
+                className="inline-flex items-center gap-2 rounded-full px-5 py-2 text-sm font-medium transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-contrast)',
+                }}
               >
                 <Play className="h-4 w-4 fill-current" />
                 <span>Read Aloud</span>
@@ -402,6 +417,8 @@ export function IngestView({
                           </span>
                           <span>·</span>
                           <span>{words.toLocaleString()} words</span>
+                          <span>·</span>
+                          <span>{formatRelativeTime(doc.updatedAt)}</span>
                           {doc.chapters.length > 1 && (
                             <>
                               <span>·</span>

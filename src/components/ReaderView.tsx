@@ -18,6 +18,7 @@ import type {
   SavedDocument,
 } from '../../shared/types';
 import { KokoroAudioEngine, type PlaybackStatus } from '../lib/audioEngine';
+import { getFontCssFamily } from '../lib/fonts';
 import { buildVoiceSpec } from '../lib/storage';
 import { SettingsPopover } from './SettingsPopover';
 import { TypographyPopover } from './TypographyPopover';
@@ -41,20 +42,6 @@ function formatRemainingRead(remainingWords: number, speed: number): string {
   const minutes = remainingWords / effectiveWpm;
   if (minutes < 0.9) return '< 1 min read';
   return `${Math.round(minutes)} min read`;
-}
-
-function fontClassFor(font: ReaderPreferences['fontFamily']): string {
-  switch (font) {
-    case 'serif':
-      return 'font-reader-serif';
-    case 'hyperlegible':
-      return 'font-reader-hyperlegible';
-    case 'mono':
-      return 'font-reader-mono';
-    case 'sans':
-    default:
-      return 'font-reader-sans';
-  }
 }
 
 export function ReaderView({
@@ -336,6 +323,14 @@ export function ReaderView({
   const remainingWords =
     status === 'ended' ? 0 : Math.max(0, chapter.totalWords - currentWordDisplay);
   const readTimeLabel = formatRemainingRead(remainingWords, prefs.speed);
+  const progressPct =
+    chapter.totalWords <= 1
+      ? status === 'ended'
+        ? 100
+        : 0
+      : status === 'ended'
+        ? 100
+        : Math.min(100, Math.round((currentWordDisplay / (chapter.totalWords - 1)) * 100));
   const isPlaying = status === 'playing';
   const isBuffering = status === 'buffering';
 
@@ -368,7 +363,7 @@ export function ReaderView({
     >
       {/* Top Bar (inspired by Google Reading Mode header) */}
       <header
-        className="z-20 shrink-0 border-b px-5 py-3.5 sm:px-8"
+        className="relative z-20 shrink-0 border-b px-5 py-3.5 sm:px-8"
         style={{
           backgroundColor: 'var(--bg-header)',
           borderColor: 'var(--border-subtle)',
@@ -449,6 +444,18 @@ export function ReaderView({
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {/* Hairline reading progress indicator */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-transparent">
+          <div
+            className="h-full transition-[width] duration-300 ease-out"
+            style={{
+              width: `${progressPct}%`,
+              backgroundColor: 'var(--accent)',
+              opacity: progressPct > 0 ? 0.75 : 0,
+            }}
+          />
+        </div>
       </header>
 
       {/* Error Toast if Kokoro isn't reachable */}
@@ -485,7 +492,8 @@ export function ReaderView({
       <main
         ref={scrollContainerRef}
         data-highlight-mode={prefs.highlightMode}
-        className={`reader-scroll relative flex-1 overflow-y-auto px-6 pb-40 pt-10 sm:px-10 ${fontClassFor(prefs.fontFamily)}`}
+        className="reader-scroll relative flex-1 overflow-y-auto px-6 pb-40 pt-10 sm:px-10"
+        style={{ fontFamily: getFontCssFamily(prefs.fontFamily) }}
       >
         <article
           className="mx-auto space-y-6"

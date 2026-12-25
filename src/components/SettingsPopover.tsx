@@ -1,4 +1,4 @@
-import { SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Minus, Plus, SlidersHorizontal, Sparkles } from 'lucide-react';
 import type {
   HighlightMode,
   KokoroVoiceInfo,
@@ -6,6 +6,7 @@ import type {
 } from '../../shared/types';
 import { buildVoiceSpec } from '../lib/storage';
 import { formatVoiceLabel, getGroupedVoices, type VoiceGroup } from '../lib/voices';
+import { ToggleSwitch } from './ToggleSwitch';
 
 interface SettingsPopoverProps {
   prefs: ReaderPreferences;
@@ -15,6 +16,26 @@ interface SettingsPopoverProps {
 }
 
 const SPEED_PRESETS = [0.85, 1.0, 1.25, 1.5, 1.75];
+
+const PAUSE_PRESETS = [
+  { id: 'none', label: 'None', ms: 0 },
+  { id: 'short', label: 'Short', ms: 200 },
+  { id: 'natural', label: 'Natural', ms: 340 },
+  { id: 'long', label: 'Long', ms: 600 },
+] as const;
+
+function closestPauseIndex(ms: number): number {
+  let best = 0;
+  let dist = Infinity;
+  for (let i = 0; i < PAUSE_PRESETS.length; i++) {
+    const d = Math.abs(PAUSE_PRESETS[i].ms - ms);
+    if (d < dist) {
+      dist = d;
+      best = i;
+    }
+  }
+  return best;
+}
 
 function VoiceOptions({
   groups,
@@ -49,6 +70,18 @@ export function SettingsPopover({
     alwaysIncludeIds: [prefs.voice, prefs.blendVoice],
   });
   const effectiveVoice = buildVoiceSpec(prefs);
+  const pauseIdx = closestPauseIndex(prefs.paragraphPauseMs);
+
+  const primaryVoiceObj =
+    voices.find((v) => v.id === prefs.voice) ?? { id: prefs.voice, name: prefs.voice };
+  const blendVoiceObj =
+    voices.find((v) => v.id === prefs.blendVoice) ?? {
+      id: prefs.blendVoice,
+      name: prefs.blendVoice,
+    };
+
+  const primaryLabel = formatVoiceLabel(primaryVoiceObj, false);
+  const blendLabel = formatVoiceLabel(blendVoiceObj, false);
 
   const highlightModes: Array<{ value: HighlightMode; label: string }> = [
     { value: 'cumulative', label: 'Cumulative' },
@@ -56,9 +89,14 @@ export function SettingsPopover({
     { value: 'focus-sentence', label: 'Focus' },
   ];
 
+  const adjustSpeed = (delta: number) => {
+    const next = Math.min(2.0, Math.max(0.7, Number((prefs.speed + delta).toFixed(2))));
+    onChange({ speed: next });
+  };
+
   return (
     <div
-      className="w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border p-4 text-sm"
+      className="animate-popover-in w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border p-4 text-sm"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-strong)',
@@ -67,10 +105,10 @@ export function SettingsPopover({
       }}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3.5 flex items-center justify-between">
         <div className="flex items-center gap-2 font-medium">
           <SlidersHorizontal className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-          <span>Voice &amp; Reading</span>
+          <span>Voice &amp; Playback</span>
         </div>
         <button
           type="button"
@@ -82,12 +120,12 @@ export function SettingsPopover({
         </button>
       </div>
 
-      <div className="space-y-3">
+      <div className="space-y-3.5">
         {/* Primary Voice */}
         <div>
           <label
             htmlFor="primary-voice"
-            className="mb-1 block text-xs font-medium"
+            className="mb-1.5 block text-xs font-medium"
             style={{ color: 'var(--text-muted)' }}
           >
             Voice
@@ -96,7 +134,7 @@ export function SettingsPopover({
             id="primary-voice"
             value={prefs.voice}
             onChange={(e) => onChange({ voice: e.target.value })}
-            className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
+            className="w-full rounded-xl border px-3 py-2 text-sm outline-none transition focus:border-[var(--accent)]"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-strong)',
@@ -112,31 +150,30 @@ export function SettingsPopover({
 
         {/* Kokoro Voice Blending */}
         <div
-          className="rounded-xl border p-2.5"
+          className="rounded-xl border p-3"
           style={{
             backgroundColor: 'var(--bg-canvas)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <label className="flex cursor-pointer items-center justify-between">
+          <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-medium">
               <Sparkles className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
               Blend second voice
             </span>
-            <input
-              type="checkbox"
+            <ToggleSwitch
               checked={prefs.blendEnabled}
-              onChange={(e) => onChange({ blendEnabled: e.target.checked })}
-              className="h-4 w-4 accent-[var(--accent)]"
+              onChange={(checked) => onChange({ blendEnabled: checked })}
+              ariaLabel="Blend second voice"
             />
-          </label>
+          </div>
 
           {prefs.blendEnabled && (
-            <div className="mt-2.5 space-y-2">
+            <div className="mt-2.5 space-y-2.5">
               <select
                 value={prefs.blendVoice}
                 onChange={(e) => onChange({ blendVoice: e.target.value })}
-                className="w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none"
+                className="w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-strong)',
@@ -151,13 +188,15 @@ export function SettingsPopover({
 
               <div>
                 <div
-                  className="mb-1 flex justify-between text-[11px]"
+                  className="mb-1.5 flex justify-between text-[11px]"
                   style={{ color: 'var(--text-muted)' }}
                 >
-                  <span>{Math.round(prefs.blendRatio * 100)}% primary</span>
-                  {prefs.showVoiceDetails && (
-                    <span className="font-mono opacity-80">{effectiveVoice}</span>
-                  )}
+                  <span>
+                    {Math.round(prefs.blendRatio * 100)}% {primaryLabel}
+                  </span>
+                  <span>
+                    {Math.round((1 - prefs.blendRatio) * 100)}% {blendLabel}
+                  </span>
                 </div>
                 <input
                   type="range"
@@ -168,29 +207,59 @@ export function SettingsPopover({
                   onChange={(e) => onChange({ blendRatio: Number(e.target.value) })}
                   className="reader-slider w-full"
                 />
+                {prefs.showVoiceDetails && (
+                  <div
+                    className="mt-1 text-right font-mono text-[10px] opacity-75"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {effectiveVoice}
+                  </div>
+                )}
               </div>
             </div>
           )}
         </div>
 
-        {/* Speed */}
+        {/* Reading Speed Stepper + Presets */}
         <div>
-          <div className="mb-1 flex items-center justify-between text-xs">
-            <span style={{ color: 'var(--text-muted)' }}>Reading speed</span>
-            <span className="font-mono font-medium" style={{ color: 'var(--accent)' }}>
-              {prefs.speed.toFixed(2)}×
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+              Speed
             </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => adjustSpeed(-0.05)}
+                disabled={prefs.speed <= 0.7}
+                className="flex h-6 w-6 items-center justify-center rounded-md border transition hover:bg-white/10 disabled:opacity-30"
+                style={{ borderColor: 'var(--border-subtle)' }}
+                aria-label="Slower"
+              >
+                <Minus className="h-3 w-3" />
+              </button>
+              <span
+                className="min-w-[44px] text-center font-mono text-xs font-semibold"
+                style={{ color: 'var(--accent)' }}
+              >
+                {prefs.speed.toFixed(2).replace(/\.00$/, '.0')}×
+              </span>
+              <button
+                type="button"
+                onClick={() => adjustSpeed(0.05)}
+                disabled={prefs.speed >= 2.0}
+                className="flex h-6 w-6 items-center justify-center rounded-md border transition hover:bg-white/10 disabled:opacity-30"
+                style={{ borderColor: 'var(--border-subtle)' }}
+                aria-label="Faster"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+            </div>
           </div>
-          <input
-            type="range"
-            min={0.7}
-            max={2.0}
-            step={0.05}
-            value={prefs.speed}
-            onChange={(e) => onChange({ speed: Number(e.target.value) })}
-            className="reader-slider w-full"
-          />
-          <div className="mt-1.5 flex gap-1">
+
+          <div
+            className="grid grid-cols-5 gap-1 rounded-xl p-1"
+            style={{ backgroundColor: 'var(--bg-canvas)' }}
+          >
             {SPEED_PRESETS.map((preset) => {
               const active = Math.abs(prefs.speed - preset) < 0.02;
               return (
@@ -198,11 +267,10 @@ export function SettingsPopover({
                   key={preset}
                   type="button"
                   onClick={() => onChange({ speed: preset })}
-                  className="flex-1 rounded-lg py-1 text-xs font-medium transition"
+                  className="rounded-lg py-1.5 text-xs font-medium transition"
                   style={{
-                    backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+                    backgroundColor: active ? 'var(--bg-surface-hover)' : 'transparent',
                     color: active ? 'var(--accent)' : 'var(--text-muted)',
-                    border: `1px solid ${active ? 'var(--accent)' : 'var(--border-subtle)'}`,
                   }}
                 >
                   {preset}×
@@ -212,9 +280,9 @@ export function SettingsPopover({
           </div>
         </div>
 
-        {/* Highlight Mode */}
+        {/* Highlight Style */}
         <div>
-          <div className="mb-1.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+          <div className="mb-1.5 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
             Highlight style
           </div>
           <div
@@ -241,39 +309,49 @@ export function SettingsPopover({
           </div>
         </div>
 
-        {/* Paragraph Pause & Auto-scroll */}
-        <div className="grid grid-cols-2 gap-3 pt-1">
-          <div>
-            <div className="mb-1 flex justify-between text-xs">
-              <span style={{ color: 'var(--text-muted)' }}>Para pause</span>
-              <span className="font-mono text-[11px]">{prefs.paragraphPauseMs}ms</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={800}
-              step={40}
-              value={prefs.paragraphPauseMs}
-              onChange={(e) => onChange({ paragraphPauseMs: Number(e.target.value) })}
-              className="reader-slider w-full"
-            />
+        {/* Paragraph Pause Presets */}
+        <div>
+          <div className="mb-1.5 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+            Paragraph pause
           </div>
-
-          <label
-            className="flex cursor-pointer items-center justify-between rounded-xl border px-2.5 py-2 text-xs"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              backgroundColor: 'var(--bg-canvas)',
-            }}
+          <div
+            className="grid grid-cols-4 gap-1 rounded-xl p-1"
+            style={{ backgroundColor: 'var(--bg-canvas)' }}
           >
-            <span>Auto-scroll</span>
-            <input
-              type="checkbox"
-              checked={prefs.autoScroll}
-              onChange={(e) => onChange({ autoScroll: e.target.checked })}
-              className="h-4 w-4 accent-[var(--accent)]"
-            />
-          </label>
+            {PAUSE_PRESETS.map((preset, i) => {
+              const active = i === pauseIdx;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => onChange({ paragraphPauseMs: preset.ms })}
+                  className="rounded-lg py-1.5 text-xs font-medium transition"
+                  style={{
+                    backgroundColor: active ? 'var(--bg-surface-hover)' : 'transparent',
+                    color: active ? 'var(--accent)' : 'var(--text-muted)',
+                  }}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Auto-scroll Toggle */}
+        <div
+          className="flex items-center justify-between rounded-xl border px-3 py-2.5"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            backgroundColor: 'var(--bg-canvas)',
+          }}
+        >
+          <span className="text-xs font-medium">Auto-scroll while reading</span>
+          <ToggleSwitch
+            checked={prefs.autoScroll}
+            onChange={(checked) => onChange({ autoScroll: checked })}
+            ariaLabel="Auto-scroll while reading"
+          />
         </div>
       </div>
     </div>

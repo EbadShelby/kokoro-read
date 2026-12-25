@@ -4,9 +4,10 @@ import type {
   KokoroHealthResponse,
   KokoroVoiceInfo,
   ReaderPreferences,
-  ReaderTheme,
 } from '../../shared/types';
 import { formatVoiceLabel, getGroupedVoices } from '../lib/voices';
+import { ThemePicker } from './ThemePicker';
+import { ToggleSwitch } from './ToggleSwitch';
 
 interface SettingsModalProps {
   prefs: ReaderPreferences;
@@ -20,18 +21,27 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-const THEMES: Array<{
-  id: ReaderTheme;
-  label: string;
-  bg: string;
-  text: string;
-  accent: string;
-}> = [
-  { id: 'warm-dark', label: 'Warm', bg: '#1f1c18', text: '#a09a90', accent: '#48a2f2' },
-  { id: 'amoled', label: 'Black', bg: '#09090b', text: '#8a8a93', accent: '#53adff' },
-  { id: 'sepia', label: 'Sepia', bg: '#f4ecd8', text: '#6c5f4e', accent: '#1a64b8' },
-  { id: 'light', label: 'Light', bg: '#faf9f6', text: '#73706a', accent: '#1a73e8' },
-];
+const SPEED_PRESETS = [0.85, 1.0, 1.25, 1.5, 1.75];
+
+const PAUSE_PRESETS = [
+  { id: 'none', label: 'None', ms: 0 },
+  { id: 'short', label: 'Short', ms: 200 },
+  { id: 'natural', label: 'Natural', ms: 340 },
+  { id: 'long', label: 'Long', ms: 600 },
+] as const;
+
+function closestPauseIndex(ms: number): number {
+  let best = 0;
+  let dist = Infinity;
+  for (let i = 0; i < PAUSE_PRESETS.length; i++) {
+    const d = Math.abs(PAUSE_PRESETS[i].ms - ms);
+    if (d < dist) {
+      dist = d;
+      best = i;
+    }
+  }
+  return best;
+}
 
 export function SettingsModal({
   prefs,
@@ -48,6 +58,7 @@ export function SettingsModal({
     includeOtherLanguages: prefs.showOtherLanguages,
     alwaysIncludeIds: [prefs.voice, prefs.blendVoice],
   });
+  const pauseIdx = closestPauseIndex(prefs.paragraphPauseMs);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -67,7 +78,7 @@ export function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="reader-scroll max-h-[86vh] w-full max-w-lg overflow-y-auto rounded-3xl border p-5 sm:p-6"
+        className="animate-popover-in reader-scroll max-h-[86vh] w-full max-w-lg overflow-y-auto rounded-3xl border p-5 sm:p-6"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-strong)',
@@ -97,7 +108,7 @@ export function SettingsModal({
         </div>
 
         <div className="space-y-6 text-sm">
-          {/* Voice Display & Selection */}
+          {/* Voices */}
           <section className="space-y-3">
             <h3
               className="text-xs font-semibold uppercase tracking-wider"
@@ -118,7 +129,7 @@ export function SettingsModal({
                 id="settings-default-voice"
                 value={prefs.voice}
                 onChange={(e) => onChange({ voice: e.target.value })}
-                className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
+                className="w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
                   borderColor: 'var(--border-strong)',
@@ -137,8 +148,8 @@ export function SettingsModal({
               </select>
             </div>
 
-            <label
-              className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border px-3.5 py-3"
+            <div
+              className="flex items-center justify-between gap-4 rounded-xl border px-3.5 py-3"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-subtle)',
@@ -152,16 +163,15 @@ export function SettingsModal({
                   <span>Adam</span>
                 </div>
               </div>
-              <input
-                type="checkbox"
+              <ToggleSwitch
                 checked={prefs.showVoiceDetails}
-                onChange={(e) => onChange({ showVoiceDetails: e.target.checked })}
-                className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                onChange={(checked) => onChange({ showVoiceDetails: checked })}
+                ariaLabel="Show voice IDs and grades"
               />
-            </label>
+            </div>
 
-            <label
-              className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border px-3.5 py-3"
+            <div
+              className="flex items-center justify-between gap-4 rounded-xl border px-3.5 py-3"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-subtle)',
@@ -173,13 +183,12 @@ export function SettingsModal({
                   Include Spanish, French, Japanese, Chinese, and other language voices
                 </div>
               </div>
-              <input
-                type="checkbox"
+              <ToggleSwitch
                 checked={prefs.showOtherLanguages}
-                onChange={(e) => onChange({ showOtherLanguages: e.target.checked })}
-                className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                onChange={(checked) => onChange({ showOtherLanguages: checked })}
+                ariaLabel="Show other languages"
               />
-            </label>
+            </div>
           </section>
 
           {/* Appearance */}
@@ -190,31 +199,10 @@ export function SettingsModal({
             >
               Appearance
             </h3>
-            <div className="grid grid-cols-4 gap-2">
-              {THEMES.map((t) => {
-                const active = prefs.theme === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => onChange({ theme: t.id })}
-                    className="flex flex-col items-center gap-1 rounded-xl border p-2.5 transition"
-                    style={{
-                      backgroundColor: t.bg,
-                      borderColor: active ? t.accent : 'var(--border-strong)',
-                      boxShadow: active ? `0 0 0 1px ${t.accent}` : 'none',
-                    }}
-                  >
-                    <span className="text-xs font-semibold" style={{ color: t.accent }}>
-                      Aa
-                    </span>
-                    <span className="text-[11px]" style={{ color: t.text }}>
-                      {t.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            <ThemePicker
+              value={prefs.theme}
+              onChange={(theme) => onChange({ theme })}
+            />
           </section>
 
           {/* Playback Defaults */}
@@ -226,51 +214,62 @@ export function SettingsModal({
               Playback Defaults
             </h3>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div
-                className="rounded-xl border p-3"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                <div className="mb-1.5 flex justify-between text-xs">
-                  <span style={{ color: 'var(--text-muted)' }}>Speed</span>
-                  <span className="font-mono font-medium" style={{ color: 'var(--accent)' }}>
-                    {prefs.speed.toFixed(2)}×
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.7}
-                  max={2.0}
-                  step={0.05}
-                  value={prefs.speed}
-                  onChange={(e) => onChange({ speed: Number(e.target.value) })}
-                  className="reader-slider w-full"
-                />
+            <div>
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span style={{ color: 'var(--text-muted)' }}>Reading speed</span>
+                <span className="font-mono font-medium" style={{ color: 'var(--accent)' }}>
+                  {prefs.speed.toFixed(2).replace(/\.00$/, '.0')}×
+                </span>
               </div>
-
               <div
-                className="rounded-xl border p-3"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-subtle)',
-                }}
+                className="grid grid-cols-5 gap-1 rounded-xl p-1"
+                style={{ backgroundColor: 'var(--bg-canvas)' }}
               >
-                <div className="mb-1.5 flex justify-between text-xs">
-                  <span style={{ color: 'var(--text-muted)' }}>Paragraph pause</span>
-                  <span className="font-mono">{prefs.paragraphPauseMs}ms</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={800}
-                  step={40}
-                  value={prefs.paragraphPauseMs}
-                  onChange={(e) => onChange({ paragraphPauseMs: Number(e.target.value) })}
-                  className="reader-slider w-full"
-                />
+                {SPEED_PRESETS.map((preset) => {
+                  const active = Math.abs(prefs.speed - preset) < 0.02;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => onChange({ speed: preset })}
+                      className="rounded-lg py-1.5 text-xs font-medium transition"
+                      style={{
+                        backgroundColor: active ? 'var(--bg-surface-hover)' : 'transparent',
+                        color: active ? 'var(--accent)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {preset}×
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                Paragraph pause
+              </div>
+              <div
+                className="grid grid-cols-4 gap-1 rounded-xl p-1"
+                style={{ backgroundColor: 'var(--bg-canvas)' }}
+              >
+                {PAUSE_PRESETS.map((preset, i) => {
+                  const active = i === pauseIdx;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onChange({ paragraphPauseMs: preset.ms })}
+                      className="rounded-lg py-1.5 text-xs font-medium transition"
+                      style={{
+                        backgroundColor: active ? 'var(--bg-surface-hover)' : 'transparent',
+                        color: active ? 'var(--accent)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </section>

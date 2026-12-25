@@ -2,75 +2,247 @@
 
 :root,
 [data-theme="warm-dark"] {
+  color-scheme: dark;
   --bg-canvas: #1f1c18;
   --bg-header: #26231f;
   --bg-surface: #2b2722;
   --bg-surface-hover: #35302a;
   --border-subtle: rgba(255, 245, 232, 0.09);
   --border-strong: rgba(255, 245, 232, 0.16);
-  --text-unread: #a09a90;
-  --text-read: #48a2f2;
-  --text-active: #7ac1ff;
-  --active-pill-bg: rgba(72, 162, 242, 0.18);
+  --text-unread: #969086;
+  --text-read: #4ca8f7;
+  --text-active: #4ca8f7;
+  --active-pill-bg: rgba(76, 168, 247, 0.18);
   --text-ui: #e2dbd0;
   --text-muted: #8b847a;
-  --accent: #48a2f2;
-  --accent-soft: rgba(72, 162, 242, 0.14);
+  --accent: #4ca8f7;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(76, 168, 247, 0.14);
   --shadow-popover: 0 20px 50px rgba(0, 0, 0, 0.55);
 }
 
 [data-theme="amoled"] {
+  color-scheme: dark;
   --bg-canvas: #09090b;
   --bg-header: #111114;
   --bg-surface: #17171b;
   --bg-surface-hover: #222228;
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.16);
-  --text-unread: #8a8a93;
-  --text-read: #53adff;
-  --text-active: #8ac9ff;
-  --active-pill-bg: rgba(83, 173, 255, 0.18);
+  --text-unread: #7e7e88;
+  --text-read: #5ab3ff;
+  --text-active: #5ab3ff;
+  --active-pill-bg: rgba(90, 179, 255, 0.18);
   --text-ui: #ececef;
   --text-muted: #7b7b85;
-  --accent: #53adff;
-  --accent-soft: rgba(83, 173, 255, 0.15);
+  --accent: #5ab3ff;
+  --accent-contrast: #09090b;
+  --accent-soft: rgba(90, 179, 255, 0.15);
   --shadow-popover: 0 20px 50px rgba(0, 0, 0, 0.78);
 }
 
 [data-theme="sepia"] {
+  color-scheme: light;
   --bg-canvas: #f4ecd8;
   --bg-header: #ebe0c6;
   --bg-surface: #f9f3e3;
   --bg-surface-hover: #e5d8ba;
   --border-subtle: rgba(72, 54, 30, 0.12);
   --border-strong: rgba(72, 54, 30, 0.22);
-  --text-unread: #6c5f4e;
-  --text-read: #1a64b8;
-  --text-active: #0c4b94;
-  --active-pill-bg: rgba(26, 100, 184, 0.14);
+  --text-unread: #857662;
+  --text-read: #155db3;
+  --text-active: #155db3;
+  --active-pill-bg: rgba(21, 93, 179, 0.14);
   --text-ui: #2f261b;
   --text-muted: #786a57;
-  --accent: #1a64b8;
-  --accent-soft: rgba(26, 100, 184, 0.11);
+  --accent: #155db3;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(21, 93, 179, 0.11);
   --shadow-popover: 0 18px 40px rgba(66, 48, 22, 0.18);
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --bg-canvas: #faf9f6;
   --bg-header: #f2f0eb;
   --bg-surface: #ffffff;
   --bg-surface-hover: #efede8;
   --border-subtle: rgba(25, 24, 22, 0.09);
   --border-strong: rgba(25, 24, 22, 0.17);
-  --text-unread: #73706a;
-  --text-read: #1a73e8;
-  --text-active: #0b57d0;
-  --active-pill-bg: rgba(26, 115, 232, 0.13);
+  --text-unread: #838079;
+  --text-read: #1565d8;
+  --text-active: #1565d8;
+  --active-pill-bg: rgba(21, 101, 216, 0.13);
   --text-ui: #1f1e1c;
   --text-muted: #6f6c66;
-  --accent: #1a73e8;
-  --accent-soft: rgba(26, 115, 232, 0.1);
+  --accent: #1565d8;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(21, 101, 216, 0.1);
   --shadow-popover: 0 18px 42px rgba(20, 20, 20, 0.13);
+}
+
+/* Catppuccin (Crisp blue primary across all 4 official flavors) */
+[data-theme="catppuccin-mocha"] {
+  color-scheme: dark;
+  --bg-canvas: #1e1e2e;
+  --bg-header: #181825;
+  --bg-surface: #252538;
+  --bg-surface-hover: #313244;
+  --border-subtle: rgba(205, 214, 244, 0.08);
+  --border-strong: rgba(205, 214, 244, 0.16);
+  --text-unread: #858ca6;
+  --text-read: #74b0ff;
+  --text-active: #74b0ff;
+  --active-pill-bg: rgba(116, 176, 255, 0.16);
+  --text-ui: #cdd6f4;
+  --text-muted: #7f849c;
+  --accent: #74b0ff;
+  --accent-contrast: #11111b;
+  --accent-soft: rgba(116, 176, 255, 0.14);
+  --shadow-popover: 0 20px 50px rgba(17, 17, 27, 0.65);
+}
+
+[data-theme="catppuccin-macchiato"] {
+  color-scheme: dark;
+  --bg-canvas: #24273a;
+  --bg-header: #1e2030;
+  --bg-surface: #2c3047;
+  --bg-surface-hover: #363a4f;
+  --border-subtle: rgba(202, 211, 245, 0.08);
+  --border-strong: rgba(202, 211, 245, 0.16);
+  --text-unread: #858da8;
+  --text-read: #74abff;
+  --text-active: #74abff;
+  --active-pill-bg: rgba(116, 171, 255, 0.16);
+  --text-ui: #cad3f5;
+  --text-muted: #8087a2;
+  --accent: #74abff;
+  --accent-contrast: #181926;
+  --accent-soft: rgba(116, 171, 255, 0.14);
+  --shadow-popover: 0 20px 50px rgba(24, 25, 38, 0.62);
+}
+
+[data-theme="catppuccin-frappe"] {
+  color-scheme: dark;
+  --bg-canvas: #303446;
+  --bg-header: #292c3c;
+  --bg-surface: #383c50;
+  --bg-surface-hover: #414559;
+  --border-subtle: rgba(198, 208, 245, 0.09);
+  --border-strong: rgba(198, 208, 245, 0.17);
+  --text-unread: #8c94b0;
+  --text-read: #7ab0ff;
+  --text-active: #7ab0ff;
+  --active-pill-bg: rgba(122, 176, 255, 0.16);
+  --text-ui: #c6d0f5;
+  --text-muted: #838ba7;
+  --accent: #7ab0ff;
+  --accent-contrast: #232634;
+  --accent-soft: rgba(122, 176, 255, 0.14);
+  --shadow-popover: 0 20px 50px rgba(35, 38, 52, 0.6);
+}
+
+[data-theme="catppuccin-latte"] {
+  color-scheme: light;
+  --bg-canvas: #eff1f5;
+  --bg-header: #e6e9ef;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #dce0e8;
+  --border-subtle: rgba(76, 79, 105, 0.1);
+  --border-strong: rgba(76, 79, 105, 0.2);
+  --text-unread: #82869c;
+  --text-read: #175ce6;
+  --text-active: #175ce6;
+  --active-pill-bg: rgba(23, 92, 230, 0.12);
+  --text-ui: #4c4f69;
+  --text-muted: #7c7f93;
+  --accent: #175ce6;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(23, 92, 230, 0.1);
+  --shadow-popover: 0 18px 42px rgba(76, 79, 105, 0.16);
+}
+
+/* Dracula */
+[data-theme="dracula"] {
+  color-scheme: dark;
+  --bg-canvas: #282a36;
+  --bg-header: #21222c;
+  --bg-surface: #303341;
+  --bg-surface-hover: #3b3f51;
+  --border-subtle: rgba(248, 248, 242, 0.08);
+  --border-strong: rgba(248, 248, 242, 0.16);
+  --text-unread: #8890ab;
+  --text-read: #8be9fd;
+  --text-active: #8be9fd;
+  --active-pill-bg: rgba(139, 233, 253, 0.16);
+  --text-ui: #f8f8f2;
+  --text-muted: #7c86a8;
+  --accent: #8be9fd;
+  --accent-contrast: #1e1f29;
+  --accent-soft: rgba(139, 233, 253, 0.13);
+  --shadow-popover: 0 20px 50px rgba(15, 16, 22, 0.65);
+}
+
+/* Nord */
+[data-theme="nord"] {
+  color-scheme: dark;
+  --bg-canvas: #2e3440;
+  --bg-header: #272c36;
+  --bg-surface: #3b4252;
+  --bg-surface-hover: #434c5e;
+  --border-subtle: rgba(236, 239, 244, 0.08);
+  --border-strong: rgba(236, 239, 244, 0.16);
+  --text-unread: #838fa6;
+  --text-read: #78d2eb;
+  --text-active: #78d2eb;
+  --active-pill-bg: rgba(120, 210, 235, 0.16);
+  --text-ui: #eceff4;
+  --text-muted: #818ea6;
+  --accent: #78d2eb;
+  --accent-contrast: #242933;
+  --accent-soft: rgba(120, 210, 235, 0.14);
+  --shadow-popover: 0 20px 50px rgba(24, 28, 35, 0.6);
+}
+
+/* Gruvbox (Dark & Light — Gruvbox Material calm honey-gold for long reading) */
+[data-theme="gruvbox-dark"] {
+  color-scheme: dark;
+  --bg-canvas: #282828;
+  --bg-header: #1d2021;
+  --bg-surface: #32302f;
+  --bg-surface-hover: #3c3836;
+  --border-subtle: rgba(235, 219, 178, 0.09);
+  --border-strong: rgba(235, 219, 178, 0.17);
+  --text-unread: #887c6e;
+  --text-read: #d8a657;
+  --text-active: #d8a657;
+  --active-pill-bg: rgba(216, 166, 87, 0.16);
+  --text-ui: #ebdbb2;
+  --text-muted: #928374;
+  --accent: #d8a657;
+  --accent-contrast: #1d2021;
+  --accent-soft: rgba(216, 166, 87, 0.14);
+  --shadow-popover: 0 20px 50px rgba(15, 15, 15, 0.65);
+}
+
+[data-theme="gruvbox-light"] {
+  color-scheme: light;
+  --bg-canvas: #fbf1c7;
+  --bg-header: #f2e5bc;
+  --bg-surface: #f9f5d7;
+  --bg-surface-hover: #ebdbb2;
+  --border-subtle: rgba(60, 56, 54, 0.11);
+  --border-strong: rgba(60, 56, 54, 0.21);
+  --text-unread: #8e7f6d;
+  --text-read: #a5640f;
+  --text-active: #a5640f;
+  --active-pill-bg: rgba(165, 100, 15, 0.12);
+  --text-ui: #3c3836;
+  --text-muted: #7c6f64;
+  --accent: #a5640f;
+  --accent-contrast: #fbf1c7;
+  --accent-soft: rgba(165, 100, 15, 0.1);
+  --shadow-popover: 0 18px 42px rgba(60, 56, 54, 0.16);
 }
 
 html,
@@ -81,22 +253,6 @@ body,
   background-color: var(--bg-canvas);
   color: var(--text-ui);
   font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-}
-
-.font-reader-sans {
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-}
-
-.font-reader-serif {
-  font-family: "Lora", Georgia, "Times New Roman", serif;
-}
-
-.font-reader-hyperlegible {
-  font-family: "Atkinson Hyperlegible Next", "Inter", system-ui, sans-serif;
-}
-
-.font-reader-mono {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 /* Zero-lag imperative word highlighting driven via data-state attributes */
@@ -169,7 +325,54 @@ body,
   background: var(--text-muted);
 }
 
-/* Range inputs styled cleanly */
+/* Popover & modal subtle entrance */
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-popover-in {
+  animation: popover-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Custom sleek slim range slider */
 input[type="range"].reader-slider {
-  accent-color: var(--accent);
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--border-strong);
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].reader-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 2px solid var(--bg-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: transform 120ms ease;
+}
+
+input[type="range"].reader-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+input[type="range"].reader-slider::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 2px solid var(--bg-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }

@@ -1,39 +1,85 @@
-import { Minus, Plus, Type } from 'lucide-react';
-import type {
-  FontFamily,
-  ReaderPreferences,
-  ReaderTheme,
-} from '../../shared/types';
+import { Minus, Plus } from 'lucide-react';
+import type { ReaderPreferences } from '../../shared/types';
+import { READER_FONTS } from '../lib/fonts';
+import { ThemePicker } from './ThemePicker';
 
 interface TypographyPopoverProps {
   prefs: ReaderPreferences;
   onChange: (patch: Partial<ReaderPreferences>) => void;
 }
 
-const THEMES: Array<{
-  id: ReaderTheme;
-  label: string;
-  bg: string;
-  text: string;
-  accent: string;
-}> = [
-  { id: 'warm-dark', label: 'Warm', bg: '#1f1c18', text: '#a09a90', accent: '#48a2f2' },
-  { id: 'amoled', label: 'Black', bg: '#09090b', text: '#8a8a93', accent: '#53adff' },
-  { id: 'sepia', label: 'Sepia', bg: '#f4ecd8', text: '#6c5f4e', accent: '#1a64b8' },
-  { id: 'light', label: 'Light', bg: '#faf9f6', text: '#73706a', accent: '#1a73e8' },
-];
+const FONT_SIZE_STEPS = [16, 18, 20, 22, 24, 27, 30, 34];
 
-const FONTS: Array<{ id: FontFamily; label: string; className: string }> = [
-  { id: 'sans', label: 'Sans', className: 'font-reader-sans' },
-  { id: 'serif', label: 'Serif', className: 'font-reader-serif' },
-  { id: 'hyperlegible', label: 'Clear', className: 'font-reader-hyperlegible' },
-  { id: 'mono', label: 'Mono', className: 'font-reader-mono' },
-];
+const LINE_SPACING_PRESETS = [
+  { id: 'compact', label: 'Compact', value: 1.48 },
+  { id: 'normal', label: 'Normal', value: 1.72 },
+  { id: 'relaxed', label: 'Relaxed', value: 2.0 },
+] as const;
+
+const WIDTH_PRESETS = [
+  { id: 'narrow', label: 'Narrow', value: 540 },
+  { id: 'comfortable', label: 'Comfortable', value: 660 },
+  { id: 'wide', label: 'Wide', value: 820 },
+] as const;
+
+function closestIndex(value: number, values: readonly number[]): number {
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < values.length; i++) {
+    const d = Math.abs(values[i] - value);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+function SpacingIcon({ gap }: { gap: 'compact' | 'normal' | 'relaxed' }) {
+  const ys = gap === 'compact' ? [4, 8, 12] : gap === 'normal' ? [3, 8, 13] : [2, 8, 14];
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      {ys.map((y) => (
+        <rect
+          key={y}
+          x="2"
+          y={y - 0.75}
+          width="12"
+          height="1.5"
+          rx="0.75"
+          fill="currentColor"
+        />
+      ))}
+    </svg>
+  );
+}
+
+function WidthIcon({ width }: { width: 'narrow' | 'comfortable' | 'wide' }) {
+  const w = width === 'narrow' ? 7 : width === 'comfortable' ? 11 : 14;
+  const x = (16 - w) / 2;
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x={x} y="3.25" width={w} height="1.5" rx="0.75" fill="currentColor" />
+      <rect x={x} y="7.25" width={w} height="1.5" rx="0.75" fill="currentColor" />
+      <rect x={x} y="11.25" width={w * 0.75} height="1.5" rx="0.75" fill="currentColor" />
+    </svg>
+  );
+}
 
 export function TypographyPopover({ prefs, onChange }: TypographyPopoverProps) {
+  const sizeIdx = closestIndex(prefs.fontSize, FONT_SIZE_STEPS);
+  const spacingIdx = closestIndex(
+    prefs.lineHeight,
+    LINE_SPACING_PRESETS.map((p) => p.value),
+  );
+  const widthIdx = closestIndex(
+    prefs.maxWidth,
+    WIDTH_PRESETS.map((p) => p.value),
+  );
+
   return (
     <div
-      className="w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl border p-4 text-sm"
+      className="animate-popover-in w-[328px] max-w-[calc(100vw-2rem)] rounded-2xl border p-4 text-sm"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-strong)',
@@ -42,64 +88,40 @@ export function TypographyPopover({ prefs, onChange }: TypographyPopoverProps) {
       }}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="mb-3 flex items-center gap-2 font-medium">
-        <Type className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-        <span>Display & Typography</span>
-      </div>
-
       <div className="space-y-4">
-        {/* Theme Swatches */}
+        {/* Theme Family Swatches + Flavor Dropdown */}
         <div>
-          <div className="mb-1.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+          <div className="mb-2 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
             Theme
           </div>
-          <div className="grid grid-cols-4 gap-2">
-            {THEMES.map((t) => {
-              const active = prefs.theme === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => onChange({ theme: t.id })}
-                  className="flex flex-col items-center gap-1.5 rounded-xl border p-2 transition"
-                  style={{
-                    backgroundColor: t.bg,
-                    borderColor: active ? t.accent : 'var(--border-strong)',
-                    boxShadow: active ? `0 0 0 1px ${t.accent}` : 'none',
-                  }}
-                >
-                  <span className="text-xs font-semibold" style={{ color: t.accent }}>
-                    Aa
-                  </span>
-                  <span className="text-[11px]" style={{ color: t.text }}>
-                    {t.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <ThemePicker
+            value={prefs.theme}
+            onChange={(theme) => onChange({ theme })}
+          />
         </div>
 
-        {/* Font Family */}
+        {/* Font Family (10 curated reading fonts in a 2x5 live-preview grid) */}
         <div>
-          <div className="mb-1.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            Font
+          <div className="mb-2 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+            Typeface
           </div>
           <div
-            className="grid grid-cols-4 gap-1 rounded-xl p-1"
+            className="grid grid-cols-2 gap-1 rounded-xl p-1"
             style={{ backgroundColor: 'var(--bg-canvas)' }}
           >
-            {FONTS.map((f) => {
+            {READER_FONTS.map((f) => {
               const active = prefs.fontFamily === f.id;
               return (
                 <button
                   key={f.id}
                   type="button"
                   onClick={() => onChange({ fontFamily: f.id })}
-                  className={`rounded-lg py-1.5 text-xs font-medium transition ${f.className}`}
+                  className="truncate rounded-lg px-2.5 py-1.5 text-left text-[13px] transition hover:opacity-90"
                   style={{
+                    fontFamily: f.cssFamily,
                     backgroundColor: active ? 'var(--bg-surface-hover)' : 'transparent',
-                    color: active ? 'var(--accent)' : 'var(--text-muted)',
+                    color: active ? 'var(--accent)' : 'var(--text-ui)',
+                    fontWeight: active ? 600 : 400,
                   }}
                 >
                   {f.label}
@@ -109,81 +131,132 @@ export function TypographyPopover({ prefs, onChange }: TypographyPopoverProps) {
           </div>
         </div>
 
-        {/* Font Size */}
+        {/* Text Size Stepper */}
         <div>
-          <div className="mb-1.5 flex items-center justify-between text-xs">
-            <span style={{ color: 'var(--text-muted)' }}>Text size</span>
-            <span className="font-mono">{prefs.fontSize}px</span>
+          <div className="mb-2 flex items-center justify-between text-xs">
+            <span className="font-medium" style={{ color: 'var(--text-muted)' }}>
+              Text size
+            </span>
+            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {sizeIdx <= 1 ? 'Small' : sizeIdx <= 3 ? 'Default' : sizeIdx <= 5 ? 'Large' : 'Extra large'}
+            </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div
+            className="flex items-center justify-between gap-2 rounded-xl border p-1.5"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
             <button
               type="button"
-              onClick={() => onChange({ fontSize: Math.max(16, prefs.fontSize - 2) })}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border transition hover:opacity-80"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-subtle)',
-              }}
-              aria-label="Decrease font size"
+              disabled={sizeIdx <= 0}
+              onClick={() => onChange({ fontSize: FONT_SIZE_STEPS[Math.max(0, sizeIdx - 1)] })}
+              className="flex h-8 w-10 items-center justify-center rounded-lg transition hover:bg-white/10 disabled:opacity-30"
+              aria-label="Decrease text size"
             >
               <Minus className="h-3.5 w-3.5" />
             </button>
-            <input
-              type="range"
-              min={16}
-              max={34}
-              step={1}
-              value={prefs.fontSize}
-              onChange={(e) => onChange({ fontSize: Number(e.target.value) })}
-              className="reader-slider flex-1"
-            />
+
+            <div className="flex flex-1 items-center justify-center gap-1.5">
+              {FONT_SIZE_STEPS.map((step, i) => {
+                const active = i === sizeIdx;
+                return (
+                  <button
+                    key={step}
+                    type="button"
+                    onClick={() => onChange({ fontSize: step })}
+                    aria-label={`Set text size ${step}px`}
+                    className="flex h-6 items-center justify-center px-0.5"
+                  >
+                    <span
+                      className="rounded-full transition-all"
+                      style={{
+                        width: active ? '8px' : '5px',
+                        height: active ? '8px' : '5px',
+                        backgroundColor:
+                          i <= sizeIdx ? 'var(--accent)' : 'var(--border-strong)',
+                      }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
             <button
               type="button"
-              onClick={() => onChange({ fontSize: Math.min(34, prefs.fontSize + 2) })}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border transition hover:opacity-80"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-subtle)',
-              }}
-              aria-label="Increase font size"
+              disabled={sizeIdx >= FONT_SIZE_STEPS.length - 1}
+              onClick={() =>
+                onChange({
+                  fontSize: FONT_SIZE_STEPS[Math.min(FONT_SIZE_STEPS.length - 1, sizeIdx + 1)],
+                })
+              }
+              className="flex h-8 w-10 items-center justify-center rounded-lg transition hover:bg-white/10 disabled:opacity-30"
+              aria-label="Increase text size"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Line Spacing */}
+        {/* Line Spacing Presets */}
         <div>
-          <div className="mb-1 flex items-center justify-between text-xs">
-            <span style={{ color: 'var(--text-muted)' }}>Line spacing</span>
-            <span className="font-mono">{prefs.lineHeight.toFixed(2)}</span>
+          <div className="mb-2 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+            Line spacing
           </div>
-          <input
-            type="range"
-            min={1.4}
-            max={2.15}
-            step={0.05}
-            value={prefs.lineHeight}
-            onChange={(e) => onChange({ lineHeight: Number(e.target.value) })}
-            className="reader-slider w-full"
-          />
+          <div
+            className="grid grid-cols-3 gap-1 rounded-xl p-1"
+            style={{ backgroundColor: 'var(--bg-canvas)' }}
+          >
+            {LINE_SPACING_PRESETS.map((preset, i) => {
+              const active = i === spacingIdx;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => onChange({ lineHeight: preset.value })}
+                  className="flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition"
+                  style={{
+                    backgroundColor: active ? 'var(--bg-surface-hover)' : 'transparent',
+                    color: active ? 'var(--accent)' : 'var(--text-muted)',
+                  }}
+                >
+                  <SpacingIcon gap={preset.id} />
+                  <span>{preset.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* Reading Width */}
+        {/* Reading Width Presets */}
         <div>
-          <div className="mb-1 flex items-center justify-between text-xs">
-            <span style={{ color: 'var(--text-muted)' }}>Column width</span>
-            <span className="font-mono">{prefs.maxWidth}px</span>
+          <div className="mb-2 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+            Page width
           </div>
-          <input
-            type="range"
-            min={500}
-            max={860}
-            step={20}
-            value={prefs.maxWidth}
-            onChange={(e) => onChange({ maxWidth: Number(e.target.value) })}
-            className="reader-slider w-full"
-          />
+          <div
+            className="grid grid-cols-3 gap-1 rounded-xl p-1"
+            style={{ backgroundColor: 'var(--bg-canvas)' }}
+          >
+            {WIDTH_PRESETS.map((preset, i) => {
+              const active = i === widthIdx;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => onChange({ maxWidth: preset.value })}
+                  className="flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition"
+                  style={{
+                    backgroundColor: active ? 'var(--bg-surface-hover)' : 'transparent',
+                    color: active ? 'var(--accent)' : 'var(--text-muted)',
+                  }}
+                >
+                  <WidthIcon width={preset.id} />
+                  <span>{preset.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

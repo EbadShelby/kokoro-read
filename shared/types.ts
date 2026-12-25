@@ -93,9 +93,31 @@ export interface SavedDocument {
   currentWordIndex: number;
 }
 
-export type ReaderTheme = 'warm-dark' | 'amoled' | 'sepia' | 'light';
+export type ReaderTheme =
+  | 'warm-dark'
+  | 'amoled'
+  | 'sepia'
+  | 'light'
+  | 'catppuccin-mocha'
+  | 'catppuccin-macchiato'
+  | 'catppuccin-frappe'
+  | 'catppuccin-latte'
+  | 'dracula'
+  | 'nord'
+  | 'gruvbox-dark'
+  | 'gruvbox-light';
 export type HighlightMode = 'cumulative' | 'active-word' | 'focus-sentence';
-export type FontFamily = 'sans' | 'serif' | 'hyperlegible' | 'mono';
+export type FontFamily =
+  | 'sans'
+  | 'lexend'
+  | 'hyperlegible'
+  | 'source-sans'
+  | 'literata'
+  | 'serif'
+  | 'merriweather'
+  | 'newsreader'
+  | 'garamond'
+  | 'mono';
 
 export interface ReaderPreferences {
   kokoroBaseUrl: string;
