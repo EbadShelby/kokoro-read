@@ -12,9 +12,11 @@ Paste text/Markdown or drop `.txt`, `.md`, `.epub`, or `.pdf` files and start li
 
 ## Preview
 
-| Reading Mode | Quick Paste & Library |
-| :---: | :---: |
-| ![Kokoro Read — Reading Mode](docs/preview-reader.jpg) | ![Kokoro Read — Home & Library](docs/preview-home.jpg) |
+### Reading Mode
+![Kokoro Read — Reading Mode](docs/preview-reader.jpg)
+
+### Quick Paste & Library
+![Kokoro Read — Home & Library](docs/preview-home.jpg)
 
 ## Features
 
