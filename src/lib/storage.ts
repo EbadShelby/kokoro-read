@@ -4,7 +4,19 @@ const PREFS_KEY = 'kokoro-read:preferences:v1';
 const DB_NAME = 'kokoro-read-db';
 const DB_VERSION = 1;
 const DOC_STORE = 'documents';
-const MAX_SAVED_DOCS = 25;
+const MAX_SAVED_DOCS = 200;
+
+export function computeDocumentHash(doc: SavedDocument): string {
+  const sample = doc.chapters
+    .map((ch) => `${ch.title}\n${ch.rawText.trim()}`)
+    .join('\n---\n');
+  let hash = 2166136261;
+  for (let i = 0; i < sample.length; i++) {
+    hash ^= sample.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${doc.sourceType}:${doc.chapters.length}:${sample.length}:${(hash >>> 0).toString(36)}`;
+}
 
 export const DEFAULT_PREFERENCES: ReaderPreferences = {
   kokoroBaseUrl: 'http://localhost:8880',
@@ -90,10 +102,25 @@ export async function listSavedDocuments(): Promise<SavedDocument[]> {
 export async function upsertSavedDocument(doc: SavedDocument): Promise<void> {
   try {
     const db = await openDb();
+    const contentHash = doc.contentHash || computeDocumentHash(doc);
+    const existingAll = await listSavedDocuments();
+
+    // Remove older duplicate copies with identical content so re-pasting doesn't clutter history
+    const duplicateIds = existingAll
+      .filter(
+        (item) =>
+          item.id !== doc.id &&
+          (item.contentHash || computeDocumentHash(item)) === contentHash,
+      )
+      .map((item) => item.id);
+
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(DOC_STORE, 'readwrite');
       const store = tx.objectStore(DOC_STORE);
-      store.put({ ...doc, updatedAt: Date.now() });
+      for (const dupId of duplicateIds) {
+        store.delete(dupId);
+      }
+      store.put({ ...doc, contentHash, updatedAt: Date.now() });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });

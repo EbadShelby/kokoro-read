@@ -86,6 +86,7 @@ export interface SavedDocument {
   title: string;
   sourceType: SourceType;
   fileName?: string;
+  contentHash?: string;
   createdAt: number;
   updatedAt: number;
   chapters: ChapterContent[];

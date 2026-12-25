@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  ChevronRight,
   ClipboardPaste,
   FileText,
   Play,
@@ -17,6 +18,7 @@ import type {
 } from '../../shared/types';
 import { createDocumentFromPaste, parseUploadedFile } from '../lib/parseDocument';
 import { SAMPLE_STORY } from '../lib/sampleText';
+import { LibraryModal } from './LibraryModal';
 
 interface IngestViewProps {
   recentDocs: SavedDocument[];
@@ -71,8 +73,12 @@ export function IngestView({
   const [isDragging, setIsDragging] = useState(false);
   const [parsingFile, setParsingFile] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const visibleRecentDocs = recentDocs.slice(0, 4);
+  const remainingDocsCount = Math.max(0, recentDocs.length - 4);
 
   const wordCount = estimateWords(text);
   const readMins =
@@ -213,7 +219,7 @@ export function IngestView({
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-8">
+      <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-6">
         {/* Helpful Offline Hint */}
         {health !== null && !health.ok && (
           <div
@@ -324,7 +330,7 @@ export function IngestView({
                 handleStartReading(true);
               }
             }}
-            rows={10}
+            rows={8}
             placeholder="Paste a chapter, article, notes, or Markdown here — or drop a .txt, .md, .epub, or .pdf file anywhere on this page…"
             className="reader-scroll w-full resize-y rounded-2xl border p-4 text-[15px] leading-relaxed outline-none transition focus:border-[var(--accent)]"
             style={{
@@ -381,17 +387,28 @@ export function IngestView({
           </div>
         </section>
 
-        {/* Recent Reads (IndexedDB Persistence) */}
-        {recentDocs.length > 0 && (
-          <section className="mt-8">
-            <h2
-              className="mb-3 text-xs font-semibold uppercase tracking-wider"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              Continue Reading
-            </h2>
+        {/* Recent Reads (top 4 in a 2x2 grid + View all modal for the rest) */}
+        {visibleRecentDocs.length > 0 && (
+          <section className="mt-6">
+            <div className="mb-3 flex items-center justify-between">
+              <h2
+                className="text-xs font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Continue Reading
+              </h2>
+              {recentDocs.length > 4 && (
+                <span
+                  className="text-xs"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  Showing 4 of {recentDocs.length}
+                </span>
+              )}
+            </div>
+
             <div className="grid gap-2.5 sm:grid-cols-2">
-              {recentDocs.map((doc) => {
+              {visibleRecentDocs.map((doc) => {
                 const words = docTotalWords(doc);
                 const pct = docProgressPct(doc);
                 return (
@@ -469,9 +486,38 @@ export function IngestView({
                 );
               })}
             </div>
+
+            {remainingDocsCount > 0 && (
+              <div className="mt-3.5 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setLibraryOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-medium transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  <span>
+                    View all reads ({recentDocs.length})
+                  </span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
           </section>
         )}
       </main>
+
+      {libraryOpen && (
+        <LibraryModal
+          docs={recentDocs}
+          onOpenDocument={(doc) => onOpenDocument(doc, false)}
+          onDeleteDocument={onDeleteDocument}
+          onClose={() => setLibraryOpen(false)}
+        />
+      )}
     </div>
   );
 }
