@@ -1,0 +1,604 @@
+import type {
+  AlignedWordTiming,
+  ChapterContent,
+  TextChunk,
+} from '../../shared/types';
+import { alignChunkTimings, estimateTimingsFromDuration } from './aligner';
+import { requestTtsChunk } from './api';
+
+export type PlaybackStatus = 'idle' | 'buffering' | 'playing' | 'paused' | 'ended' | 'error';
+
+interface CachedChunkAudio {
+  objectUrl: string;
+  timings: AlignedWordTiming[];
+  timingSource: 'kokoro' | 'estimated';
+  duration: number;
+}
+
+export interface AudioEngineCallbacks {
+  onStatusChange: (status: PlaybackStatus, errorMessage?: string) => void;
+  onWordChange: (globalWordIndex: number, chunkId: number) => void;
+  onBufferStateChange?: (bufferingChunkId: number | null) => void;
+}
+
+const PREFETCH_LOOKAHEAD = 3;
+const VISUAL_LEAD_SECONDS = 0.025;
+
+function base64ToObjectUrl(base64: string, mimeType: string): string {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: mimeType });
+  return URL.createObjectURL(blob);
+}
+
+function setPreservesPitch(audio: HTMLAudioElement): void {
+  const extended = audio as HTMLAudioElement & {
+    preservesPitch?: boolean;
+    mozPreservesPitch?: boolean;
+    webkitPreservesPitch?: boolean;
+  };
+  if ('preservesPitch' in extended) extended.preservesPitch = true;
+  if ('mozPreservesPitch' in extended) extended.mozPreservesPitch = true;
+  if ('webkitPreservesPitch' in extended) extended.webkitPreservesPitch = true;
+}
+
+export class KokoroAudioEngine {
+  private chapter: ChapterContent;
+  private voiceSpec: string;
+  private kokoroBaseUrl: string;
+  private playbackRate: number;
+  private paragraphPauseMs: number;
+  private callbacks: AudioEngineCallbacks;
+
+  private players: [HTMLAudioElement, HTMLAudioElement];
+  private activeSlot: 0 | 1 = 0;
+  private preloadedSlotUrl: [string | null, string | null] = [null, null];
+
+  private cache = new Map<string, CachedChunkAudio>();
+  private inFlight = new Map<string, Promise<CachedChunkAudio>>();
+  private abortControllers = new Map<string, AbortController>();
+
+  private status: PlaybackStatus = 'idle';
+  private generation = 0;
+  private currentChunkIndex = 0;
+  private currentWordIndex = 0;
+  private currentEntry: CachedChunkAudio | null = null;
+  private lastReportedWordIndex = -1;
+
+  private rafId: number | null = null;
+  private pauseTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(options: {
+    chapter: ChapterContent;
+    voiceSpec: string;
+    kokoroBaseUrl: string;
+    speed: number;
+    paragraphPauseMs: number;
+    initialWordIndex?: number;
+    callbacks: AudioEngineCallbacks;
+  }) {
+    this.chapter = options.chapter;
+    this.voiceSpec = options.voiceSpec;
+    this.kokoroBaseUrl = options.kokoroBaseUrl;
+    this.playbackRate = options.speed;
+    this.paragraphPauseMs = options.paragraphPauseMs;
+    this.callbacks = options.callbacks;
+
+    const a = new Audio();
+    const b = new Audio();
+    a.preload = 'auto';
+    b.preload = 'auto';
+    setPreservesPitch(a);
+    setPreservesPitch(b);
+    this.players = [a, b];
+
+    if (typeof options.initialWordIndex === 'number' && options.initialWordIndex > 0) {
+      const clamped = Math.min(
+        Math.max(0, options.initialWordIndex),
+        Math.max(0, this.chapter.totalWords - 1),
+      );
+      this.currentWordIndex = clamped;
+      this.currentChunkIndex = this.findChunkIndexForWord(clamped);
+    }
+  }
+
+  private get activePlayer(): HTMLAudioElement {
+    return this.players[this.activeSlot];
+  }
+
+  private get standbySlot(): 0 | 1 {
+    return this.activeSlot === 0 ? 1 : 0;
+  }
+
+  private get standbyPlayer(): HTMLAudioElement {
+    return this.players[this.standbySlot];
+  }
+
+  private chunkKey(chunkId: number): string {
+    return `${this.chapter.id}:${chunkId}:${this.voiceSpec}:${this.kokoroBaseUrl}`;
+  }
+
+  private setStatus(status: PlaybackStatus, errorMessage?: string): void {
+    this.status = status;
+    this.callbacks.onStatusChange(status, errorMessage);
+  }
+
+  public getStatus(): PlaybackStatus {
+    return this.status;
+  }
+
+  public getCurrentChunkIndex(): number {
+    return this.currentChunkIndex;
+  }
+
+  public getCurrentWordIndex(): number {
+    return this.currentWordIndex;
+  }
+
+  public findChunkIndexForWord(wordIndex: number): number {
+    const chunks = this.chapter.chunks;
+    if (chunks.length === 0) return 0;
+    let lo = 0;
+    let hi = chunks.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const c = chunks[mid];
+      if (wordIndex < c.startWordIndex) hi = mid - 1;
+      else if (wordIndex > c.endWordIndex) lo = mid + 1;
+      else return mid;
+    }
+    return Math.max(0, Math.min(chunks.length - 1, lo));
+  }
+
+  public setSpeed(speed: number): void {
+    const clamped = Math.min(2.5, Math.max(0.5, speed));
+    this.playbackRate = clamped;
+    this.players[0].playbackRate = clamped;
+    this.players[1].playbackRate = clamped;
+  }
+
+  public setParagraphPauseMs(ms: number): void {
+    this.paragraphPauseMs = Math.max(0, ms);
+  }
+
+  public setVoiceConfig(voiceSpec: string, kokoroBaseUrl: string): void {
+    if (voiceSpec === this.voiceSpec && kokoroBaseUrl === this.kokoroBaseUrl) return;
+    const wasPlaying = this.status === 'playing' || this.status === 'buffering';
+    const resumeWord = this.currentWordIndex;
+
+    this.abortAllInFlight();
+    this.voiceSpec = voiceSpec;
+    this.kokoroBaseUrl = kokoroBaseUrl;
+
+    if (wasPlaying) {
+      void this.playFromWord(resumeWord);
+    } else {
+      this.stopPlayersOnly();
+      this.currentEntry = null;
+      this.setStatus('paused');
+    }
+  }
+
+  public async play(): Promise<void> {
+    if (this.chapter.chunks.length === 0) return;
+
+    // Resume directly if paused mid-chunk and voice hasn't changed
+    if (
+      this.status === 'paused' &&
+      this.currentEntry &&
+      this.activePlayer.src === this.currentEntry.objectUrl &&
+      !this.activePlayer.ended
+    ) {
+      this.activePlayer.playbackRate = this.playbackRate;
+      try {
+        await this.activePlayer.play();
+        this.setStatus('playing');
+        this.startRafLoop();
+        this.prefetchAhead(this.currentChunkIndex + 1);
+        return;
+      } catch {
+        // Fall through to full playFromWord
+      }
+    }
+
+    const startWord =
+      this.status === 'ended' ? 0 : this.currentWordIndex;
+    await this.playFromWord(startWord);
+  }
+
+  public pause(): void {
+    this.generation++;
+    this.clearTimersAndRaf();
+    this.players[0].pause();
+    this.players[1].pause();
+    this.callbacks.onBufferStateChange?.(null);
+    if (this.status === 'playing' || this.status === 'buffering') {
+      this.setStatus('paused');
+    }
+  }
+
+  public async togglePlay(): Promise<void> {
+    if (this.status === 'playing' || this.status === 'buffering') {
+      this.pause();
+    } else {
+      await this.play();
+    }
+  }
+
+  public async playFromWord(globalWordIndex: number): Promise<void> {
+    if (this.chapter.chunks.length === 0) return;
+
+    const clampedWord = Math.min(
+      Math.max(0, globalWordIndex),
+      Math.max(0, this.chapter.totalWords - 1),
+    );
+    const chunkIdx = this.findChunkIndexForWord(clampedWord);
+
+    this.generation++;
+    const gen = this.generation;
+    this.clearTimersAndRaf();
+    this.stopPlayersOnly();
+    this.abortNonEssentialPrefetches(chunkIdx);
+
+    this.currentChunkIndex = chunkIdx;
+    this.currentWordIndex = clampedWord;
+    this.reportWord(clampedWord, chunkIdx, true);
+
+    await this.startChunk(chunkIdx, clampedWord, gen);
+  }
+
+  public async skipChunk(delta: -1 | 1): Promise<void> {
+    if (this.chapter.chunks.length === 0) return;
+    const nextIdx = Math.min(
+      this.chapter.chunks.length - 1,
+      Math.max(0, this.currentChunkIndex + delta),
+    );
+    const targetWord = this.chapter.chunks[nextIdx].startWordIndex;
+    const shouldAutoPlay =
+      this.status === 'playing' || this.status === 'buffering';
+
+    if (shouldAutoPlay) {
+      await this.playFromWord(targetWord);
+    } else {
+      this.currentChunkIndex = nextIdx;
+      this.currentWordIndex = targetWord;
+      this.currentEntry = null;
+      this.reportWord(targetWord, nextIdx, true);
+    }
+  }
+
+  private async startChunk(
+    chunkIndex: number,
+    seekToWordIndex: number | null,
+    gen: number,
+  ): Promise<void> {
+    if (gen !== this.generation) return;
+    const chunk = this.chapter.chunks[chunkIndex];
+    if (!chunk) {
+      this.setStatus('ended');
+      return;
+    }
+
+    const key = this.chunkKey(chunk.id);
+    if (!this.cache.has(key)) {
+      this.setStatus('buffering');
+      this.callbacks.onBufferStateChange?.(chunk.id);
+    }
+
+    let entry: CachedChunkAudio;
+    try {
+      entry = await this.ensureChunkAudio(chunk);
+    } catch (err) {
+      if (gen !== this.generation) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      const msg =
+        err instanceof Error ? err.message : 'Failed to synthesize audio';
+      this.callbacks.onBufferStateChange?.(null);
+      this.setStatus('error', msg);
+      return;
+    }
+
+    if (gen !== this.generation) return;
+    this.callbacks.onBufferStateChange?.(null);
+
+    // Pick the player that already preloaded this URL if available
+    if (this.preloadedSlotUrl[this.standbySlot] === entry.objectUrl) {
+      this.activeSlot = this.standbySlot;
+    }
+
+    const player = this.activePlayer;
+    if (player.src !== entry.objectUrl) {
+      player.src = entry.objectUrl;
+      this.preloadedSlotUrl[this.activeSlot] = entry.objectUrl;
+    }
+    setPreservesPitch(player);
+    player.playbackRate = this.playbackRate;
+
+    // Wait for duration metadata if needed for estimated timings or word seeking
+    if (!Number.isFinite(player.duration) || player.duration === 0) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          player.removeEventListener('loadedmetadata', done);
+          player.removeEventListener('canplay', done);
+          player.removeEventListener('error', done);
+          resolve();
+        };
+        player.addEventListener('loadedmetadata', done, { once: true });
+        player.addEventListener('canplay', done, { once: true });
+        player.addEventListener('error', done, { once: true });
+        if (player.readyState >= 1) done();
+      });
+    }
+
+    if (gen !== this.generation) return;
+
+    // Refine estimated timings once true audio duration is known
+    if (
+      entry.timingSource === 'estimated' &&
+      Number.isFinite(player.duration) &&
+      player.duration > 0 &&
+      Math.abs(entry.duration - player.duration) > 0.05
+    ) {
+      entry.duration = player.duration;
+      entry.timings = estimateTimingsFromDuration(chunk.tokens, player.duration);
+    }
+
+    // Calculate seek offset if jumping to a mid-chunk word
+    let startTime = 0;
+    if (seekToWordIndex !== null && seekToWordIndex > chunk.startWordIndex) {
+      const targetTiming = entry.timings.find(
+        (t) => t.globalIndex === seekToWordIndex,
+      );
+      if (targetTiming) {
+        const maxTime = Number.isFinite(player.duration)
+          ? Math.max(0, player.duration - 0.05)
+          : targetTiming.start;
+        startTime = Math.min(maxTime, Math.max(0, targetTiming.start));
+      }
+    }
+
+    player.currentTime = startTime;
+    this.currentChunkIndex = chunkIndex;
+    this.currentEntry = entry;
+    const initialWord = seekToWordIndex ?? chunk.startWordIndex;
+    this.currentWordIndex = initialWord;
+    this.reportWord(initialWord, chunkIndex, true);
+
+    player.onended = () => {
+      if (gen !== this.generation) return;
+      this.handleChunkEnded(chunkIndex, gen);
+    };
+
+    player.onerror = () => {
+      if (gen !== this.generation) return;
+      this.setStatus('error', 'Browser failed to decode synthesized audio.');
+    };
+
+    try {
+      await player.play();
+    } catch (err) {
+      if (gen !== this.generation) return;
+      const msg =
+        err instanceof Error ? err.message : 'Playback blocked by browser.';
+      this.setStatus('error', msg);
+      return;
+    }
+
+    if (gen !== this.generation) {
+      player.pause();
+      return;
+    }
+
+    this.setStatus('playing');
+    this.startRafLoop();
+    this.prefetchAhead(chunkIndex + 1);
+  }
+
+  private handleChunkEnded(finishedChunkIndex: number, gen: number): void {
+    this.clearTimersAndRaf();
+    const finishedChunk = this.chapter.chunks[finishedChunkIndex];
+    if (finishedChunk) {
+      this.currentWordIndex = finishedChunk.endWordIndex;
+      this.reportWord(finishedChunk.endWordIndex, finishedChunkIndex, false);
+    }
+
+    const nextIndex = finishedChunkIndex + 1;
+    if (nextIndex >= this.chapter.chunks.length) {
+      this.setStatus('ended');
+      return;
+    }
+
+    const rawPause = finishedChunk?.pauseAfterMs ?? 0;
+    const scaledPause =
+      rawPause > 0 ? Math.round((rawPause / 340) * this.paragraphPauseMs) : 0;
+
+    if (scaledPause > 15) {
+      this.pauseTimer = setTimeout(() => {
+        if (gen !== this.generation) return;
+        void this.startChunk(nextIndex, null, gen);
+      }, scaledPause);
+    } else {
+      void this.startChunk(nextIndex, null, gen);
+    }
+  }
+
+  private startRafLoop(): void {
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+
+    const tick = () => {
+      if (this.status !== 'playing' || !this.currentEntry) {
+        this.rafId = null;
+        return;
+      }
+
+      const t = this.activePlayer.currentTime + VISUAL_LEAD_SECONDS;
+      const timings = this.currentEntry.timings;
+
+      if (timings.length > 0) {
+        // Binary search for the latest token whose start <= t
+        let lo = 0;
+        let hi = timings.length - 1;
+        let matchedIdx = 0;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (timings[mid].start <= t) {
+            matchedIdx = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        const wordIdx = timings[matchedIdx].globalIndex;
+        this.currentWordIndex = wordIdx;
+        this.reportWord(wordIdx, this.currentChunkIndex, false);
+      }
+
+      this.rafId = requestAnimationFrame(tick);
+    };
+
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  private reportWord(wordIndex: number, chunkIndex: number, force: boolean): void {
+    if (!force && wordIndex === this.lastReportedWordIndex) return;
+    this.lastReportedWordIndex = wordIndex;
+    this.callbacks.onWordChange(wordIndex, chunkIndex);
+  }
+
+  private prefetchAhead(startChunkIndex: number): void {
+    const end = Math.min(
+      this.chapter.chunks.length - 1,
+      startChunkIndex + PREFETCH_LOOKAHEAD - 1,
+    );
+    for (let idx = startChunkIndex; idx <= end; idx++) {
+      const chunk = this.chapter.chunks[idx];
+      if (!chunk) continue;
+      void this.ensureChunkAudio(chunk)
+        .then((entry) => {
+          // Preload immediate next chunk into standby <audio> element for gapless handoff
+          if (
+            idx === this.currentChunkIndex + 1 &&
+            this.preloadedSlotUrl[this.standbySlot] !== entry.objectUrl
+          ) {
+            const standby = this.standbyPlayer;
+            standby.src = entry.objectUrl;
+            standby.load();
+            this.preloadedSlotUrl[this.standbySlot] = entry.objectUrl;
+          }
+        })
+        .catch(() => {
+          // Prefetch failures will be surfaced only if playback actually reaches this chunk
+        });
+    }
+  }
+
+  private ensureChunkAudio(chunk: TextChunk): Promise<CachedChunkAudio> {
+    const key = this.chunkKey(chunk.id);
+    const cached = this.cache.get(key);
+    if (cached) return Promise.resolve(cached);
+
+    const existing = this.inFlight.get(key);
+    if (existing) return existing;
+
+    const controller = new AbortController();
+    this.abortControllers.set(key, controller);
+
+    const promise = requestTtsChunk(
+      {
+        text: chunk.ttsText,
+        voice: this.voiceSpec,
+        speed: 1.0,
+        format: 'mp3',
+      },
+      this.kokoroBaseUrl,
+      controller.signal,
+    )
+      .then((res) => {
+        const objectUrl = base64ToObjectUrl(res.audioBase64, res.mimeType);
+        const estimatedFallbackDur = Math.max(0.4, chunk.tokens.length * 0.32);
+        const timings =
+          res.timingSource === 'kokoro' && res.timestamps.length > 0
+            ? alignChunkTimings(chunk.tokens, res.timestamps, estimatedFallbackDur)
+            : estimateTimingsFromDuration(chunk.tokens, estimatedFallbackDur);
+
+        const lastEnd =
+          timings.length > 0
+            ? timings[timings.length - 1].end
+            : estimatedFallbackDur;
+
+        const entry: CachedChunkAudio = {
+          objectUrl,
+          timings,
+          timingSource: res.timingSource,
+          duration: lastEnd,
+        };
+        this.cache.set(key, entry);
+        return entry;
+      })
+      .finally(() => {
+        this.inFlight.delete(key);
+        this.abortControllers.delete(key);
+      });
+
+    this.inFlight.set(key, promise);
+    return promise;
+  }
+
+  private abortNonEssentialPrefetches(targetChunkIdx: number): void {
+    const keepKeys = new Set<string>();
+    for (let i = targetChunkIdx; i <= targetChunkIdx + PREFETCH_LOOKAHEAD; i++) {
+      const c = this.chapter.chunks[i];
+      if (c) keepKeys.add(this.chunkKey(c.id));
+    }
+    for (const [key, ctrl] of this.abortControllers.entries()) {
+      if (!keepKeys.has(key)) {
+        ctrl.abort();
+        this.abortControllers.delete(key);
+        this.inFlight.delete(key);
+      }
+    }
+  }
+
+  private abortAllInFlight(): void {
+    for (const ctrl of this.abortControllers.values()) {
+      ctrl.abort();
+    }
+    this.abortControllers.clear();
+    this.inFlight.clear();
+  }
+
+  private stopPlayersOnly(): void {
+    for (const p of this.players) {
+      p.onended = null;
+      p.onerror = null;
+      p.pause();
+    }
+  }
+
+  private clearTimersAndRaf(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.pauseTimer !== null) {
+      clearTimeout(this.pauseTimer);
+      this.pauseTimer = null;
+    }
+  }
+
+  public dispose(): void {
+    this.generation++;
+    this.clearTimersAndRaf();
+    this.abortAllInFlight();
+    this.stopPlayersOnly();
+    this.players[0].removeAttribute('src');
+    this.players[1].removeAttribute('src');
+    for (const entry of this.cache.values()) {
+      URL.revokeObjectURL(entry.objectUrl);
+    }
+    this.cache.clear();
+  }
+}

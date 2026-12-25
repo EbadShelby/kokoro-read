@@ -1,0 +1,175 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="warm-dark"] {
+  --bg-canvas: #1f1c18;
+  --bg-header: #26231f;
+  --bg-surface: #2b2722;
+  --bg-surface-hover: #35302a;
+  --border-subtle: rgba(255, 245, 232, 0.09);
+  --border-strong: rgba(255, 245, 232, 0.16);
+  --text-unread: #a09a90;
+  --text-read: #48a2f2;
+  --text-active: #7ac1ff;
+  --active-pill-bg: rgba(72, 162, 242, 0.18);
+  --text-ui: #e2dbd0;
+  --text-muted: #8b847a;
+  --accent: #48a2f2;
+  --accent-soft: rgba(72, 162, 242, 0.14);
+  --shadow-popover: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+[data-theme="amoled"] {
+  --bg-canvas: #09090b;
+  --bg-header: #111114;
+  --bg-surface: #17171b;
+  --bg-surface-hover: #222228;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-unread: #8a8a93;
+  --text-read: #53adff;
+  --text-active: #8ac9ff;
+  --active-pill-bg: rgba(83, 173, 255, 0.18);
+  --text-ui: #ececef;
+  --text-muted: #7b7b85;
+  --accent: #53adff;
+  --accent-soft: rgba(83, 173, 255, 0.15);
+  --shadow-popover: 0 20px 50px rgba(0, 0, 0, 0.78);
+}
+
+[data-theme="sepia"] {
+  --bg-canvas: #f4ecd8;
+  --bg-header: #ebe0c6;
+  --bg-surface: #f9f3e3;
+  --bg-surface-hover: #e5d8ba;
+  --border-subtle: rgba(72, 54, 30, 0.12);
+  --border-strong: rgba(72, 54, 30, 0.22);
+  --text-unread: #6c5f4e;
+  --text-read: #1a64b8;
+  --text-active: #0c4b94;
+  --active-pill-bg: rgba(26, 100, 184, 0.14);
+  --text-ui: #2f261b;
+  --text-muted: #786a57;
+  --accent: #1a64b8;
+  --accent-soft: rgba(26, 100, 184, 0.11);
+  --shadow-popover: 0 18px 40px rgba(66, 48, 22, 0.18);
+}
+
+[data-theme="light"] {
+  --bg-canvas: #faf9f6;
+  --bg-header: #f2f0eb;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #efede8;
+  --border-subtle: rgba(25, 24, 22, 0.09);
+  --border-strong: rgba(25, 24, 22, 0.17);
+  --text-unread: #73706a;
+  --text-read: #1a73e8;
+  --text-active: #0b57d0;
+  --active-pill-bg: rgba(26, 115, 232, 0.13);
+  --text-ui: #1f1e1c;
+  --text-muted: #6f6c66;
+  --accent: #1a73e8;
+  --accent-soft: rgba(26, 115, 232, 0.1);
+  --shadow-popover: 0 18px 42px rgba(20, 20, 20, 0.13);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-ui);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.font-reader-sans {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.font-reader-serif {
+  font-family: "Lora", Georgia, "Times New Roman", serif;
+}
+
+.font-reader-hyperlegible {
+  font-family: "Atkinson Hyperlegible Next", "Inter", system-ui, sans-serif;
+}
+
+.font-reader-mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Zero-lag imperative word highlighting driven via data-state attributes */
+.reader-word {
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 90ms ease-out, opacity 160ms ease-out, background-color 90ms ease-out;
+}
+
+.reader-word:hover {
+  background-color: var(--accent-soft);
+}
+
+/* Mode 1: Cumulative (matches Google Reading Mode screenshot) */
+[data-highlight-mode="cumulative"] .reader-word[data-state="unread"] {
+  color: var(--text-unread);
+}
+
+[data-highlight-mode="cumulative"] .reader-word[data-state="read"],
+[data-highlight-mode="cumulative"] .reader-word[data-state="active"] {
+  color: var(--text-read);
+}
+
+/* Mode 2: Active Word Pill */
+[data-highlight-mode="active-word"] .reader-word[data-state="unread"],
+[data-highlight-mode="active-word"] .reader-word[data-state="read"] {
+  color: var(--text-ui);
+  opacity: 0.86;
+}
+
+[data-highlight-mode="active-word"] .reader-word[data-state="active"] {
+  color: var(--text-active);
+  background-color: var(--active-pill-bg);
+  box-shadow: 0 0 0 3px var(--active-pill-bg);
+  opacity: 1;
+}
+
+/* Mode 3: Focus Sentence (dims inactive chunks, cumulative blue inside active sentence) */
+[data-highlight-mode="focus-sentence"] .reader-word[data-chunk-active="false"] {
+  color: var(--text-unread);
+  opacity: 0.36;
+}
+
+[data-highlight-mode="focus-sentence"] .reader-word[data-chunk-active="true"][data-state="unread"] {
+  color: var(--text-ui);
+  opacity: 0.94;
+}
+
+[data-highlight-mode="focus-sentence"] .reader-word[data-chunk-active="true"][data-state="read"],
+[data-highlight-mode="focus-sentence"] .reader-word[data-chunk-active="true"][data-state="active"] {
+  color: var(--text-read);
+  opacity: 1;
+}
+
+/* Subtle custom scrollbars matching theme */
+.reader-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.reader-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.reader-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
+
+.reader-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Range inputs styled cleanly */
+input[type="range"].reader-slider {
+  accent-color: var(--accent);
+}

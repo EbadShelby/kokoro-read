@@ -1,0 +1,737 @@
+import {
+  AlertCircle,
+  ArrowDown,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  Pause,
+  Play,
+  Settings,
+  SkipBack,
+  SkipForward,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  KokoroVoiceInfo,
+  ReaderPreferences,
+  SavedDocument,
+} from '../../shared/types';
+import { KokoroAudioEngine, type PlaybackStatus } from '../lib/audioEngine';
+import { buildVoiceSpec } from '../lib/storage';
+import { SettingsPopover } from './SettingsPopover';
+import { TypographyPopover } from './TypographyPopover';
+
+interface ReaderViewProps {
+  document: SavedDocument;
+  prefs: ReaderPreferences;
+  voices: KokoroVoiceInfo[];
+  autoStart?: boolean;
+  onUpdatePrefs: (patch: Partial<ReaderPreferences>) => void;
+  onProgressChange: (chapterIndex: number, wordIndex: number) => void;
+  onOpenSettings: () => void;
+  onClose: () => void;
+}
+
+const BASE_WPM = 165;
+
+function formatRemainingRead(remainingWords: number, speed: number): string {
+  if (remainingWords <= 0) return 'Done';
+  const effectiveWpm = BASE_WPM * Math.max(0.5, speed);
+  const minutes = remainingWords / effectiveWpm;
+  if (minutes < 0.9) return '< 1 min read';
+  return `${Math.round(minutes)} min read`;
+}
+
+function fontClassFor(font: ReaderPreferences['fontFamily']): string {
+  switch (font) {
+    case 'serif':
+      return 'font-reader-serif';
+    case 'hyperlegible':
+      return 'font-reader-hyperlegible';
+    case 'mono':
+      return 'font-reader-mono';
+    case 'sans':
+    default:
+      return 'font-reader-sans';
+  }
+}
+
+export function ReaderView({
+  document: doc,
+  prefs,
+  voices,
+  autoStart = false,
+  onUpdatePrefs,
+  onProgressChange,
+  onOpenSettings,
+  onClose,
+}: ReaderViewProps) {
+  const [chapterIndex, setChapterIndex] = useState(
+    Math.min(Math.max(0, doc.currentChapterIndex), Math.max(0, doc.chapters.length - 1)),
+  );
+  const chapter = doc.chapters[chapterIndex] ?? doc.chapters[0];
+
+  const [status, setStatus] = useState<PlaybackStatus>('idle');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [activePopover, setActivePopover] = useState<'settings' | 'typography' | null>(
+    null,
+  );
+  const [currentWordDisplay, setCurrentWordDisplay] = useState<number>(
+    chapterIndex === doc.currentChapterIndex ? doc.currentWordIndex : 0,
+  );
+  const [isFollowing, setIsFollowing] = useState(true);
+
+  const engineRef = useRef<KokoroAudioEngine | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const wordElsRef = useRef<Array<HTMLSpanElement | null>>([]);
+  const lastHighlightedWordRef = useRef<number>(-1);
+  const lastHighlightedChunkRef = useRef<number>(-1);
+  const isProgrammaticScrollRef = useRef<boolean>(false);
+  const autoScrollEnabledRef = useRef<boolean>(prefs.autoScroll);
+  const isFollowingRef = useRef<boolean>(true);
+  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  autoScrollEnabledRef.current = prefs.autoScroll;
+  isFollowingRef.current = isFollowing;
+
+  // Map chunkId -> TextChunk quickly
+  const chunkMap = useMemo(() => {
+    const m = new Map<number, (typeof chapter.chunks)[number]>();
+    for (const c of chapter.chunks) m.set(c.id, c);
+    return m;
+  }, [chapter]);
+
+  // Imperative O(1) DOM highlight updater (zero React re-renders per word)
+  const paintHighlights = useCallback(
+    (wordIndex: number, chunkIndex: number, fullRepaint = false) => {
+      const els = wordElsRef.current;
+      const total = chapter.totalWords;
+      if (total === 0) return;
+
+      const prevWord = lastHighlightedWordRef.current;
+      const prevChunk = lastHighlightedChunkRef.current;
+      const activeChunk = chapter.chunks[chunkIndex];
+
+      if (fullRepaint || prevWord < 0 || Math.abs(wordIndex - prevWord) > 12) {
+        for (let i = 0; i < total; i++) {
+          const el = els[i];
+          if (!el) continue;
+          el.dataset.state =
+            i < wordIndex ? 'read' : i === wordIndex ? 'active' : 'unread';
+          el.dataset.chunkActive =
+            activeChunk &&
+            i >= activeChunk.startWordIndex &&
+            i <= activeChunk.endWordIndex
+              ? 'true'
+              : 'false';
+        }
+      } else {
+        // Incremental update for smooth sequential progression
+        const start = Math.min(prevWord, wordIndex);
+        const end = Math.max(prevWord, wordIndex);
+        for (let i = start; i <= end; i++) {
+          const el = els[i];
+          if (!el) continue;
+          el.dataset.state =
+            i < wordIndex ? 'read' : i === wordIndex ? 'active' : 'unread';
+        }
+
+        if (prevChunk !== chunkIndex) {
+          const oldChunk = chapter.chunks[prevChunk];
+          if (oldChunk) {
+            for (let i = oldChunk.startWordIndex; i <= oldChunk.endWordIndex; i++) {
+              const el = els[i];
+              if (el) el.dataset.chunkActive = 'false';
+            }
+          }
+          if (activeChunk) {
+            for (let i = activeChunk.startWordIndex; i <= activeChunk.endWordIndex; i++) {
+              const el = els[i];
+              if (el) el.dataset.chunkActive = 'true';
+            }
+          }
+        }
+      }
+
+      lastHighlightedWordRef.current = wordIndex;
+      lastHighlightedChunkRef.current = chunkIndex;
+    },
+    [chapter],
+  );
+
+  const scrollToWord = useCallback((wordIndex: number, behavior: ScrollBehavior = 'smooth') => {
+    const container = scrollContainerRef.current;
+    const wordEl = wordElsRef.current[wordIndex];
+    if (!container || !wordEl) return;
+
+    const cRect = container.getBoundingClientRect();
+    const wRect = wordEl.getBoundingClientRect();
+    const relativeTop = wRect.top - cRect.top;
+    const viewportH = cRect.height;
+
+    // Only scroll when active line moves outside the comfortable central band
+    if (behavior === 'smooth' && relativeTop > viewportH * 0.22 && relativeTop < viewportH * 0.56) {
+      return;
+    }
+
+    const targetTop = container.scrollTop + relativeTop - viewportH * 0.36;
+    isProgrammaticScrollRef.current = true;
+    container.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior,
+    });
+    window.setTimeout(() => {
+      isProgrammaticScrollRef.current = false;
+    }, 450);
+  }, []);
+
+  // Initialize / recreate AudioEngine when chapter changes
+  useEffect(() => {
+    const initialWord =
+      chapterIndex === doc.currentChapterIndex
+        ? Math.min(doc.currentWordIndex, Math.max(0, chapter.totalWords - 1))
+        : 0;
+
+    wordElsRef.current = new Array(chapter.totalWords).fill(null);
+    lastHighlightedWordRef.current = -1;
+    lastHighlightedChunkRef.current = -1;
+    setCurrentWordDisplay(initialWord);
+    setErrorMsg(null);
+    setIsFollowing(true);
+
+    const engine = new KokoroAudioEngine({
+      chapter,
+      voiceSpec: buildVoiceSpec(prefs),
+      kokoroBaseUrl: prefs.kokoroBaseUrl,
+      speed: prefs.speed,
+      paragraphPauseMs: prefs.paragraphPauseMs,
+      initialWordIndex: initialWord,
+      callbacks: {
+        onStatusChange: (nextStatus, err) => {
+          setStatus(nextStatus);
+          if (err) setErrorMsg(err);
+          else if (nextStatus === 'playing' || nextStatus === 'buffering') {
+            setErrorMsg(null);
+          }
+        },
+        onWordChange: (wordIdx, chunkIdx) => {
+          paintHighlights(wordIdx, chunkIdx, false);
+          if (autoScrollEnabledRef.current && isFollowingRef.current) {
+            scrollToWord(wordIdx, 'smooth');
+          }
+
+          // Throttle React state update for read-time pill & persistence
+          setCurrentWordDisplay((prev) =>
+            Math.abs(wordIdx - prev) >= 4 || wordIdx === 0 || wordIdx >= chapter.totalWords - 1
+              ? wordIdx
+              : prev,
+          );
+
+          if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+          saveTimeoutRef.current = setTimeout(() => {
+            onProgressChange(chapterIndex, wordIdx);
+          }, 900);
+        },
+      },
+    });
+
+    engineRef.current = engine;
+
+    // Initial highlight paint after spans mount
+    const raf = requestAnimationFrame(() => {
+      const startChunk = engine.findChunkIndexForWord(initialWord);
+      paintHighlights(initialWord, startChunk, true);
+      if (initialWord > 0) {
+        scrollToWord(initialWord, 'instant');
+      } else {
+        scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+      }
+      if (autoStart) {
+        void engine.play();
+      }
+    });
+
+    return () => {
+      cancelAnimationFrame(raf);
+      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+      onProgressChange(chapterIndex, engine.getCurrentWordIndex());
+      engine.dispose();
+      engineRef.current = null;
+    };
+    // Intentionally recreate engine only when document or chapter changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.id, chapterIndex]);
+
+  // Sync live speed changes without recreating engine or re-fetching chunks
+  useEffect(() => {
+    engineRef.current?.setSpeed(prefs.speed);
+  }, [prefs.speed]);
+
+  // Sync paragraph pause
+  useEffect(() => {
+    engineRef.current?.setParagraphPauseMs(prefs.paragraphPauseMs);
+  }, [prefs.paragraphPauseMs]);
+
+  // Sync voice / blend / Kokoro URL changes
+  const voiceSpec = buildVoiceSpec(prefs);
+  useEffect(() => {
+    engineRef.current?.setVoiceConfig(voiceSpec, prefs.kokoroBaseUrl);
+  }, [voiceSpec, prefs.kokoroBaseUrl]);
+
+  // Detect user manual scroll to pause auto-follow cleanly
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const handleUserScrollIntent = () => {
+      if (!isProgrammaticScrollRef.current && (status === 'playing' || status === 'buffering')) {
+        setIsFollowing(false);
+      }
+    };
+    el.addEventListener('wheel', handleUserScrollIntent, { passive: true });
+    el.addEventListener('touchmove', handleUserScrollIntent, { passive: true });
+    return () => {
+      el.removeEventListener('wheel', handleUserScrollIntent);
+      el.removeEventListener('touchmove', handleUserScrollIntent);
+    };
+  }, [status]);
+
+  // Desktop keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        void engineRef.current?.togglePlay();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        void engineRef.current?.skipChunk(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        void engineRef.current?.skipChunk(1);
+      } else if (e.key === '[') {
+        e.preventDefault();
+        onUpdatePrefs({ speed: Math.max(0.7, Number((prefs.speed - 0.1).toFixed(2))) });
+      } else if (e.key === ']') {
+        e.preventDefault();
+        onUpdatePrefs({ speed: Math.min(2.0, Number((prefs.speed + 0.1).toFixed(2))) });
+      } else if (e.key === 'Escape') {
+        if (activePopover) setActivePopover(null);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activePopover, onUpdatePrefs, prefs.speed]);
+
+  const remainingWords =
+    status === 'ended' ? 0 : Math.max(0, chapter.totalWords - currentWordDisplay);
+  const readTimeLabel = formatRemainingRead(remainingWords, prefs.speed);
+  const isPlaying = status === 'playing';
+  const isBuffering = status === 'buffering';
+
+  const handleWordClick = (globalIndex: number) => {
+    setActivePopover(null);
+    setIsFollowing(true);
+    setCurrentWordDisplay(globalIndex);
+    void engineRef.current?.playFromWord(globalIndex);
+  };
+
+  const handleResumeFollow = () => {
+    setIsFollowing(true);
+    const idx = engineRef.current?.getCurrentWordIndex() ?? currentWordDisplay;
+    scrollToWord(idx, 'smooth');
+  };
+
+  const switchChapter = (nextIdx: number) => {
+    if (nextIdx < 0 || nextIdx >= doc.chapters.length) return;
+    setChapterIndex(nextIdx);
+    onProgressChange(nextIdx, 0);
+  };
+
+  return (
+    <div
+      className="relative flex h-full flex-col overflow-hidden"
+      style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-ui)' }}
+      onClick={() => {
+        if (activePopover) setActivePopover(null);
+      }}
+    >
+      {/* Top Bar (inspired by Google Reading Mode header) */}
+      <header
+        className="z-20 shrink-0 border-b px-5 py-3.5 sm:px-8"
+        style={{
+          backgroundColor: 'var(--bg-header)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <div
+          className="mx-auto flex items-center justify-between gap-3"
+          style={{ maxWidth: `${Math.max(prefs.maxWidth + 80, 720)}px` }}
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            {/* Read-time blue outline pill matching screenshot */}
+            <span
+              className="shrink-0 rounded-full border-[1.5px] px-3.5 py-1 text-sm font-medium tracking-tight"
+              style={{
+                borderColor: 'var(--accent)',
+                color: 'var(--accent)',
+              }}
+            >
+              {readTimeLabel}
+            </span>
+
+            {doc.chapters.length > 1 ? (
+              <div className="flex min-w-0 items-center gap-1">
+                <button
+                  type="button"
+                  disabled={chapterIndex <= 0}
+                  onClick={() => switchChapter(chapterIndex - 1)}
+                  className="rounded-lg p-1 transition hover:opacity-80 disabled:opacity-30"
+                  aria-label="Previous chapter"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <select
+                  value={chapterIndex}
+                  onChange={(e) => switchChapter(Number(e.target.value))}
+                  className="max-w-[220px] truncate rounded-lg border px-2 py-1 text-xs outline-none sm:max-w-[320px]"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-ui)',
+                  }}
+                >
+                  {doc.chapters.map((ch, i) => (
+                    <option key={ch.id} value={i}>
+                      {i + 1}. {ch.title}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={chapterIndex >= doc.chapters.length - 1}
+                  onClick={() => switchChapter(chapterIndex + 1)}
+                  className="rounded-lg p-1 transition hover:opacity-80 disabled:opacity-30"
+                  aria-label="Next chapter"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <span
+                className="hidden truncate text-xs sm:inline"
+                style={{ color: 'var(--text-muted)' }}
+                title={doc.title}
+              >
+                {doc.title}
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition hover:bg-white/10"
+            style={{ color: 'var(--text-ui)' }}
+            aria-label="Close reader"
+            title="Back to Paste / Library"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Error Toast if Kokoro isn't reachable */}
+      {errorMsg && (
+        <div className="z-30 mx-auto mt-3 w-full max-w-xl px-4">
+          <div
+            className="flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs"
+            style={{
+              backgroundColor: 'rgba(239, 68, 68, 0.12)',
+              borderColor: 'rgba(239, 68, 68, 0.35)',
+              color: 'var(--text-ui)',
+            }}
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+            <div className="flex-1">
+              <div className="font-medium text-red-300">{errorMsg}</div>
+              <div className="mt-0.5 opacity-80">
+                Make sure Kokoro-FastAPI is running (<code className="font-mono">docker compose up -d</code>) at{' '}
+                <code className="font-mono">{prefs.kokoroBaseUrl}</code>.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setErrorMsg(null)}
+              className="opacity-70 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Scrollable Reading Canvas */}
+      <main
+        ref={scrollContainerRef}
+        data-highlight-mode={prefs.highlightMode}
+        className={`reader-scroll relative flex-1 overflow-y-auto px-6 pb-40 pt-10 sm:px-10 ${fontClassFor(prefs.fontFamily)}`}
+      >
+        <article
+          className="mx-auto space-y-6"
+          style={{
+            maxWidth: `${prefs.maxWidth}px`,
+            fontSize: `${prefs.fontSize}px`,
+            lineHeight: prefs.lineHeight,
+          }}
+        >
+          {chapter.blocks.map((block) => {
+            const blockTokens = block.chunkIds.flatMap(
+              (cid) => chunkMap.get(cid)?.tokens ?? [],
+            );
+
+            const content = blockTokens.map((token) => (
+              <span key={token.globalIndex}>
+                <span
+                  ref={(el) => {
+                    wordElsRef.current[token.globalIndex] = el;
+                  }}
+                  data-state="unread"
+                  data-chunk-active="false"
+                  onClick={() => handleWordClick(token.globalIndex)}
+                  className={`reader-word ${token.italic ? 'italic' : ''} ${
+                    token.bold ? 'font-semibold' : ''
+                  }`}
+                >
+                  {token.text}
+                </span>
+                {token.trailingSpace}
+              </span>
+            ));
+
+            if (block.kind === 'heading1') {
+              return (
+                <h1
+                  key={block.index}
+                  className="pt-2 font-medium tracking-tight"
+                  style={{ fontSize: '1.18em', lineHeight: 1.35 }}
+                >
+                  {content}
+                </h1>
+              );
+            }
+
+            if (block.kind === 'heading2') {
+              return (
+                <h2
+                  key={block.index}
+                  className="pt-2 font-medium"
+                  style={{ fontSize: '1.1em', lineHeight: 1.4 }}
+                >
+                  {content}
+                </h2>
+              );
+            }
+
+            if (block.kind === 'heading3') {
+              return (
+                <h3
+                  key={block.index}
+                  className="pt-1 font-medium"
+                  style={{ fontSize: '1.03em', lineHeight: 1.45 }}
+                >
+                  {content}
+                </h3>
+              );
+            }
+
+            if (block.kind === 'quote') {
+              return (
+                <blockquote
+                  key={block.index}
+                  className="border-l-2 pl-5 italic"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  {content}
+                </blockquote>
+              );
+            }
+
+            return <p key={block.index}>{content}</p>;
+          })}
+
+          {/* End of chapter gentle action */}
+          {chapterIndex < doc.chapters.length - 1 && (
+            <div className="pt-8 text-center">
+              <button
+                type="button"
+                onClick={() => switchChapter(chapterIndex + 1)}
+                className="inline-flex items-center gap-2 rounded-full border px-5 py-2 text-sm font-medium transition hover:opacity-85"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--text-ui)',
+                }}
+              >
+                <span>Next chapter: {doc.chapters[chapterIndex + 1].title}</span>
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+        </article>
+      </main>
+
+      {/* Floating "Follow reading" pill when user scrolls manually during playback */}
+      {!isFollowing && (isPlaying || isBuffering) && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-30 flex justify-center">
+          <button
+            type="button"
+            onClick={handleResumeFollow}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium shadow-lg transition hover:scale-[1.02]"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--accent)',
+              color: 'var(--accent)',
+            }}
+          >
+            <ArrowDown className="h-3.5 w-3.5" />
+            <span>Follow reading</span>
+          </button>
+        </div>
+      )}
+
+      {/* Bottom Vignette Fade Mask (recreates soft text dissolve from screenshot) */}
+      <div
+        className="pointer-events-none fixed inset-x-0 bottom-[76px] z-10 h-24"
+        style={{
+          background:
+            'linear-gradient(to bottom, transparent 0%, var(--bg-canvas) 92%)',
+        }}
+      />
+
+      {/* Popovers */}
+      {activePopover === 'settings' && (
+        <div className="fixed bottom-24 left-4 z-40 sm:left-1/2 sm:-translate-x-[260px]">
+          <SettingsPopover
+            prefs={prefs}
+            voices={voices}
+            onChange={onUpdatePrefs}
+            onOpenFullSettings={() => {
+              setActivePopover(null);
+              onOpenSettings();
+            }}
+          />
+        </div>
+      )}
+
+      {activePopover === 'typography' && (
+        <div className="fixed bottom-24 right-4 z-40 sm:left-1/2 sm:right-auto sm:translate-x-[-60px]">
+          <TypographyPopover prefs={prefs} onChange={onUpdatePrefs} />
+        </div>
+      )}
+
+      {/* Bottom 3-Button Google Reading Mode Dock */}
+      <footer
+        className="z-20 shrink-0 px-6 pb-5 pt-2"
+        style={{ backgroundColor: 'var(--bg-canvas)' }}
+      >
+        <div className="mx-auto flex max-w-md items-center justify-between">
+          {/* Left: Audio & Voice Settings (Gear) */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setActivePopover((p) => (p === 'settings' ? null : 'settings'));
+            }}
+            className="flex items-center gap-1.5 rounded-full p-2.5 transition hover:bg-white/10"
+            style={{
+              color:
+                activePopover === 'settings' ? 'var(--accent)' : 'var(--text-unread)',
+            }}
+            aria-label="Voice and playback settings"
+            title="Voice, speed & highlight settings"
+          >
+            <Settings className="h-6 w-6 stroke-[1.75]" />
+            <span className="hidden font-mono text-xs sm:inline">
+              {prefs.speed.toFixed(prefs.speed % 1 === 0 ? 0 : 2)}×
+            </span>
+          </button>
+
+          {/* Center: Prev · Play/Pause Circle · Next */}
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => void engineRef.current?.skipChunk(-1)}
+              className="rounded-full p-2 transition hover:bg-white/10"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label="Previous sentence"
+              title="Previous sentence (←)"
+            >
+              <SkipBack className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void engineRef.current?.togglePlay()}
+              className="relative flex h-13 w-13 items-center justify-center rounded-full border-2 transition hover:scale-105 active:scale-95"
+              style={{
+                borderColor:
+                  isPlaying || isBuffering ? 'var(--accent)' : 'var(--text-unread)',
+                color: isPlaying || isBuffering ? 'var(--accent)' : 'var(--text-ui)',
+              }}
+              aria-label={isPlaying ? 'Pause reading' : 'Start reading'}
+              title="Play / Pause (Space)"
+            >
+              {isBuffering ? (
+                <Loader2 className="h-6 w-6 animate-spin" />
+              ) : isPlaying ? (
+                <Pause className="h-6 w-6 fill-current" />
+              ) : (
+                <Play className="ml-0.5 h-6 w-6 fill-current" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void engineRef.current?.skipChunk(1)}
+              className="rounded-full p-2 transition hover:bg-white/10"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label="Next sentence"
+              title="Next sentence (→)"
+            >
+              <SkipForward className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Right: Typography (Tt) */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setActivePopover((p) => (p === 'typography' ? null : 'typography'));
+            }}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-xl font-semibold tracking-tight transition hover:bg-white/10"
+            style={{
+              color:
+                activePopover === 'typography' ? 'var(--accent)' : 'var(--text-unread)',
+            }}
+            aria-label="Typography and theme settings"
+            title="Theme, font & spacing"
+          >
+            Tt
+          </button>
+        </div>
+      </footer>
+    </div>
+  );
+}

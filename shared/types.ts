@@ -1,0 +1,123 @@
+export interface KokoroWordTimestamp {
+  word: string;
+  start: number;
+  end: number;
+}
+
+export interface TtsRequest {
+  text: string;
+  voice: string;
+  speed: number;
+  format?: 'mp3' | 'wav' | 'opus';
+}
+
+export interface TtsResponse {
+  audioBase64: string;
+  mimeType: string;
+  timestamps: KokoroWordTimestamp[];
+  timingSource: 'kokoro' | 'estimated';
+}
+
+export interface KokoroHealthResponse {
+  ok: boolean;
+  baseUrl: string;
+  voicesCount?: number;
+  error?: string;
+}
+
+export interface KokoroVoiceInfo {
+  id: string;
+  name: string;
+  overallGrade?: string;
+  targetQuality?: string;
+  trainingDuration?: string;
+}
+
+export interface VoicesResponse {
+  voices: KokoroVoiceInfo[];
+  defaultVoice?: string;
+  baseUrl: string;
+}
+
+export type DocumentBlockKind =
+  | 'heading1'
+  | 'heading2'
+  | 'heading3'
+  | 'paragraph'
+  | 'quote';
+
+export interface DisplayToken {
+  globalIndex: number;
+  text: string;
+  trailingSpace: string;
+  italic?: boolean;
+  bold?: boolean;
+}
+
+export interface TextChunk {
+  id: number;
+  blockIndex: number;
+  ttsText: string;
+  tokens: DisplayToken[];
+  startWordIndex: number;
+  endWordIndex: number;
+  pauseAfterMs: number;
+}
+
+export interface DocumentBlock {
+  index: number;
+  kind: DocumentBlockKind;
+  chunkIds: number[];
+}
+
+export interface ChapterContent {
+  id: string;
+  title: string;
+  rawText: string;
+  blocks: DocumentBlock[];
+  chunks: TextChunk[];
+  totalWords: number;
+}
+
+export type SourceType = 'paste' | 'txt' | 'md' | 'epub' | 'pdf';
+
+export interface SavedDocument {
+  id: string;
+  title: string;
+  sourceType: SourceType;
+  fileName?: string;
+  createdAt: number;
+  updatedAt: number;
+  chapters: ChapterContent[];
+  currentChapterIndex: number;
+  currentWordIndex: number;
+}
+
+export type ReaderTheme = 'warm-dark' | 'amoled' | 'sepia' | 'light';
+export type HighlightMode = 'cumulative' | 'active-word' | 'focus-sentence';
+export type FontFamily = 'sans' | 'serif' | 'hyperlegible' | 'mono';
+
+export interface ReaderPreferences {
+  kokoroBaseUrl: string;
+  voice: string;
+  blendEnabled: boolean;
+  blendVoice: string;
+  blendRatio: number;
+  speed: number;
+  paragraphPauseMs: number;
+  highlightMode: HighlightMode;
+  theme: ReaderTheme;
+  fontFamily: FontFamily;
+  fontSize: number;
+  lineHeight: number;
+  maxWidth: number;
+  autoScroll: boolean;
+  showVoiceDetails: boolean;
+  showOtherLanguages: boolean;
+}
+
+export interface AlignedWordTiming {
+  globalIndex: number;
+  start: number;
+  end: number;
+}

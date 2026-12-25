@@ -1,0 +1,33 @@
+name: kokoro-read
+
+services:
+  # Default: CPU-optimized Kokoro-FastAPI (works out of the box without NVIDIA Container Toolkit)
+  kokoro-tts:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
+    container_name: kokoro-fastapi-cpu
+    ports:
+      - "8880:8880"
+    environment:
+      - USE_GPU=false
+      - API_LOG_LEVEL=INFO
+    restart: unless-stopped
+
+  # Optional NVIDIA GPU accelerated service (requires nvidia-container-toolkit):
+  # Stop CPU first (`docker compose down`), then run: `docker compose --profile gpu up -d kokoro-tts-gpu`
+  kokoro-tts-gpu:
+    profiles: ["gpu"]
+    image: ghcr.io/remsky/kokoro-fastapi-gpu:latest
+    container_name: kokoro-fastapi-gpu
+    ports:
+      - "8880:8880"
+    environment:
+      - USE_GPU=true
+      - API_LOG_LEVEL=INFO
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped

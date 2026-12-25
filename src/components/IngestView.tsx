@@ -1,0 +1,460 @@
+import {
+  BookOpen,
+  ClipboardPaste,
+  FileText,
+  Play,
+  RefreshCw,
+  Settings,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type {
+  KokoroHealthResponse,
+  ReaderPreferences,
+  SavedDocument,
+} from '../../shared/types';
+import { createDocumentFromPaste, parseUploadedFile } from '../lib/parseDocument';
+import { SAMPLE_STORY } from '../lib/sampleText';
+
+interface IngestViewProps {
+  recentDocs: SavedDocument[];
+  prefs: ReaderPreferences;
+  health: KokoroHealthResponse | null;
+  checkingHealth: boolean;
+  onRefreshConnection: () => void;
+  onOpenSettings: () => void;
+  onOpenDocument: (doc: SavedDocument, autoStart: boolean) => void;
+  onDeleteDocument: (id: string) => void;
+}
+
+function estimateWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
+function docTotalWords(doc: SavedDocument): number {
+  return doc.chapters.reduce((sum, ch) => sum + ch.totalWords, 0);
+}
+
+function docProgressPct(doc: SavedDocument): number {
+  const ch = doc.chapters[doc.currentChapterIndex];
+  if (!ch || ch.totalWords === 0) return 0;
+  return Math.min(100, Math.round((doc.currentWordIndex / ch.totalWords) * 100));
+}
+
+export function IngestView({
+  recentDocs,
+  prefs,
+  health,
+  checkingHealth,
+  onRefreshConnection,
+  onOpenSettings,
+  onOpenDocument,
+  onDeleteDocument,
+}: IngestViewProps) {
+  const [text, setText] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
+  const [parsingFile, setParsingFile] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const wordCount = estimateWords(text);
+  const readMins =
+    wordCount === 0
+      ? null
+      : Math.max(1, Math.round(wordCount / (165 * Math.max(0.5, prefs.speed))));
+
+  // Allow Ctrl+V anywhere on the screen even if textarea isn't focused
+  useEffect(() => {
+    const onGlobalPaste = (e: ClipboardEvent) => {
+      if (document.activeElement === textareaRef.current) return;
+      const pasted = e.clipboardData?.getData('text/plain');
+      if (pasted && pasted.trim()) {
+        e.preventDefault();
+        setText(pasted);
+        setError(null);
+        textareaRef.current?.focus();
+      }
+    };
+    window.addEventListener('paste', onGlobalPaste);
+    return () => window.removeEventListener('paste', onGlobalPaste);
+  }, []);
+
+  const handleStartReading = (autoPlay: boolean) => {
+    if (!text.trim()) return;
+    setError(null);
+    const doc = createDocumentFromPaste(text);
+    onOpenDocument(doc, autoPlay);
+  };
+
+  const handlePasteClipboard = async () => {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (!clip.trim()) {
+        setError('Clipboard is empty.');
+        return;
+      }
+      setText(clip);
+      setError(null);
+    } catch {
+      setError('Browser blocked clipboard read — press Ctrl+V directly inside the box.');
+    }
+  };
+
+  const handleFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    setParsingFile(true);
+    setError(null);
+    try {
+      const doc = await parseUploadedFile(file);
+      onOpenDocument(doc, false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to parse file.');
+    } finally {
+      setParsingFile(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  return (
+    <div
+      className="reader-scroll relative flex h-full flex-col overflow-y-auto"
+      style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-ui)' }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDragging(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDragging(false);
+        void handleFiles(e.dataTransfer.files);
+      }}
+    >
+      {/* Drag & Drop Full-Window Overlay */}
+      {isDragging && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center backdrop-blur-xs"
+          style={{ backgroundColor: 'rgba(0, 0, 0, 0.55)' }}
+        >
+          <div
+            className="flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed px-14 py-12 text-center"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--accent)',
+            }}
+          >
+            <Upload className="h-10 w-10" style={{ color: 'var(--accent)' }} />
+            <div className="text-lg font-medium">Drop to start reading</div>
+            <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              Supports .txt, .md, .epub, and .pdf
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Top Navigation */}
+      <header
+        className="border-b px-6 py-4"
+        style={{
+          backgroundColor: 'var(--bg-header)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <div
+              className="flex h-9 w-9 items-center justify-center rounded-xl"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent)',
+              }}
+            >
+              <BookOpen className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-base font-semibold tracking-tight">Kokoro Read</h1>
+              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                Instant read-along TTS with live word tracking
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+            style={{ color: 'var(--text-muted)' }}
+            aria-label="Open settings"
+            title="Settings"
+          >
+            <Settings className="h-5 w-5 stroke-[1.75]" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-8">
+        {/* Helpful Offline Hint */}
+        {health !== null && !health.ok && (
+          <div
+            className="mb-5 flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-xs"
+            style={{
+              backgroundColor: 'rgba(245, 158, 11, 0.08)',
+              borderColor: 'rgba(245, 158, 11, 0.25)',
+              color: 'var(--text-ui)',
+            }}
+          >
+            <div>
+              <div className="font-medium text-amber-300">
+                Kokoro-FastAPI not detected at <code className="font-mono">{prefs.kokoroBaseUrl}</code>
+              </div>
+              <p className="mt-1 opacity-85">
+                Start the container in this project directory with{' '}
+                <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono">
+                  docker compose up -d
+                </code>{' '}
+                and retry.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onRefreshConnection}
+              disabled={checkingHealth}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium text-amber-300 transition hover:bg-amber-500/10 disabled:opacity-50"
+              style={{ borderColor: 'rgba(245, 158, 11, 0.35)' }}
+            >
+              <RefreshCw className={`h-3 w-3 ${checkingHealth ? 'animate-spin' : ''}`} />
+              <span>{checkingHealth ? 'Checking…' : 'Retry'}</span>
+            </button>
+          </div>
+        )}
+
+        {/* Quick Paste + Upload Card */}
+        <section
+          className="rounded-3xl border p-4 sm:p-5"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handlePasteClipboard()}
+                className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition hover:opacity-85"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-ui)',
+                }}
+              >
+                <ClipboardPaste className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                <span>Paste clipboard</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={parsingFile}
+                className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition hover:opacity-85 disabled:opacity-50"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-ui)',
+                }}
+              >
+                <Upload className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                <span>{parsingFile ? 'Opening file…' : 'Upload .txt / .md / .epub / .pdf'}</span>
+              </button>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".txt,.md,.markdown,.epub,.pdf,text/plain,text/markdown,application/epub+zip,application/pdf"
+                className="hidden"
+                onChange={(e) => void handleFiles(e.target.files)}
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setText(SAMPLE_STORY);
+                setError(null);
+              }}
+              className="inline-flex items-center gap-1 text-xs font-medium transition hover:opacity-80"
+              style={{ color: 'var(--accent)' }}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Load sample</span>
+            </button>
+          </div>
+
+          <textarea
+            ref={textareaRef}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              if (error) setError(null);
+            }}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && text.trim()) {
+                e.preventDefault();
+                handleStartReading(true);
+              }
+            }}
+            rows={10}
+            placeholder="Paste a chapter, article, notes, or Markdown here — or drop a .txt, .md, .epub, or .pdf file anywhere on this page…"
+            className="reader-scroll w-full resize-y rounded-2xl border p-4 text-[15px] leading-relaxed outline-none transition focus:border-[var(--accent)]"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-ui)',
+            }}
+          />
+
+          {error && (
+            <div className="mt-2.5 text-xs text-red-400">{error}</div>
+          )}
+
+          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              {wordCount > 0 ? (
+                <span>
+                  {wordCount.toLocaleString()} words · ~{readMins} min read
+                  <span className="ml-2 hidden opacity-65 sm:inline">(Ctrl+Enter to play)</span>
+                </span>
+              ) : (
+                <span>Tip: Press Ctrl+V anywhere on this screen to paste instantly</span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {text.trim() && (
+                <button
+                  type="button"
+                  onClick={() => handleStartReading(false)}
+                  className="rounded-full border px-4 py-2 text-xs font-medium transition hover:opacity-85"
+                  style={{
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-ui)',
+                  }}
+                >
+                  Open Reader
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={!text.trim()}
+                onClick={() => handleStartReading(true)}
+                className="inline-flex items-center gap-2 rounded-full px-5 py-2 text-sm font-medium text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>Read Aloud</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Recent Reads (IndexedDB Persistence) */}
+        {recentDocs.length > 0 && (
+          <section className="mt-8">
+            <h2
+              className="mb-3 text-xs font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Continue Reading
+            </h2>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {recentDocs.map((doc) => {
+                const words = docTotalWords(doc);
+                const pct = docProgressPct(doc);
+                return (
+                  <div
+                    key={doc.id}
+                    onClick={() => onOpenDocument(doc, false)}
+                    className="group relative flex cursor-pointer flex-col justify-between rounded-2xl border p-3.5 transition hover:border-[var(--accent)]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium">{doc.title}</div>
+                        <div
+                          className="mt-1 flex items-center gap-2 text-[11px]"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <span className="inline-flex items-center gap-1 uppercase">
+                            <FileText className="h-3 w-3" />
+                            {doc.sourceType}
+                          </span>
+                          <span>·</span>
+                          <span>{words.toLocaleString()} words</span>
+                          {doc.chapters.length > 1 && (
+                            <>
+                              <span>·</span>
+                              <span>
+                                Ch {doc.currentChapterIndex + 1}/{doc.chapters.length}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteDocument(doc.id);
+                        }}
+                        className="rounded-lg p-1.5 opacity-0 transition hover:bg-red-500/15 hover:text-red-400 group-hover:opacity-100"
+                        style={{ color: 'var(--text-muted)' }}
+                        aria-label={`Delete ${doc.title}`}
+                        title="Remove from recent reads"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="mt-3 flex items-center gap-2.5">
+                      <div
+                        className="h-1 flex-1 overflow-hidden rounded-full"
+                        style={{ backgroundColor: 'var(--bg-canvas)' }}
+                      >
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${pct}%`,
+                            backgroundColor: 'var(--accent)',
+                          }}
+                        />
+                      </div>
+                      <span
+                        className="font-mono text-[11px]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {pct}%
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
