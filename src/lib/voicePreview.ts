@@ -41,11 +41,13 @@ export async function playVoicePreview(options: {
   voiceSpec: string;
   speed: number;
   kokoroBaseUrl: string;
+  text?: string;
   onStatusChange: (status: PreviewStatus) => void;
   onError?: (message: string) => void;
 }): Promise<void> {
   stopVoicePreview();
 
+  const sampleText = options.text?.trim() || PREVIEW_TEXT;
   const controller = new AbortController();
   activeAbort = controller;
   activeListener = options.onStatusChange;
@@ -55,14 +57,14 @@ export async function playVoicePreview(options: {
     let audioBytes: ArrayBuffer;
     let mimeType = 'audio/mpeg';
 
-    const cached = await getCachedChunkAudio(PREVIEW_TEXT, options.voiceSpec);
+    const cached = await getCachedChunkAudio(sampleText, options.voiceSpec);
     if (cached) {
       audioBytes = cached.audioBytes;
       mimeType = cached.mimeType;
     } else {
       const res = await requestTtsChunk(
         {
-          text: PREVIEW_TEXT,
+          text: sampleText,
           voice: options.voiceSpec,
           speed: 1.0,
           format: 'mp3',
@@ -72,7 +74,7 @@ export async function playVoicePreview(options: {
       );
       audioBytes = base64ToArrayBuffer(res.audioBase64);
       mimeType = res.mimeType;
-      void putCachedChunkAudio(PREVIEW_TEXT, options.voiceSpec, {
+      void putCachedChunkAudio(sampleText, options.voiceSpec, {
         audioBytes,
         mimeType: res.mimeType,
         timestamps: res.timestamps,

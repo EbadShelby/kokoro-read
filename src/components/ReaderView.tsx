@@ -22,6 +22,7 @@ import type {
 } from '../../shared/types';
 import { KokoroAudioEngine, type PlaybackStatus } from '../lib/audioEngine';
 import { getFontCssFamily } from '../lib/fonts';
+import { applyDisplayRulesToChapter } from '../lib/pronunciation';
 import { buildVoiceSpec } from '../lib/storage';
 import { EditChapterModal } from './EditChapterModal';
 import { ExportModal } from './ExportModal';
@@ -66,7 +67,21 @@ export function ReaderView({
   const [chapterIndex, setChapterIndex] = useState(
     Math.min(Math.max(0, doc.currentChapterIndex), Math.max(0, doc.chapters.length - 1)),
   );
-  const chapter = doc.chapters[chapterIndex] ?? doc.chapters[0];
+  const rawChapter = doc.chapters[chapterIndex] ?? doc.chapters[0];
+  const chapter = useMemo(
+    () =>
+      applyDisplayRulesToChapter(
+        rawChapter,
+        prefs.pronunciationRules,
+        doc.sourceType === 'md',
+      ),
+    [doc.sourceType, prefs.pronunciationRules, rawChapter],
+  );
+  // Display rules are already reflected in `chapter`; only audio-only rules run at TTS time
+  const audioOnlyRules = useMemo(
+    () => (prefs.pronunciationRules ?? []).filter((r) => !r.replaceDisplay),
+    [prefs.pronunciationRules],
+  );
 
   const [status, setStatus] = useState<PlaybackStatus>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -207,6 +222,7 @@ export function ReaderView({
       kokoroBaseUrl: prefs.kokoroBaseUrl,
       speed: prefs.speed,
       paragraphPauseMs: prefs.paragraphPauseMs,
+      pronunciationRules: audioOnlyRules,
       initialWordIndex: initialWord,
       callbacks: {
         onStatusChange: (nextStatus, err) => {
@@ -363,6 +379,11 @@ export function ReaderView({
   useEffect(() => {
     engineRef.current?.setVoiceConfig(voiceSpec, prefs.kokoroBaseUrl);
   }, [voiceSpec, prefs.kokoroBaseUrl]);
+
+  // Sync audio-only pronunciation rules live without recreating engine
+  useEffect(() => {
+    engineRef.current?.setPronunciationRules(audioOnlyRules);
+  }, [audioOnlyRules]);
 
   // Detect user manual scroll to pause auto-follow cleanly
   useEffect(() => {
@@ -853,8 +874,8 @@ export function ReaderView({
 
       {editModalOpen && (
         <EditChapterModal
-          initialTitle={doc.chapters.length > 1 ? chapter.title : doc.title}
-          initialText={chapter.rawText}
+          initialTitle={doc.chapters.length > 1 ? rawChapter.title : doc.title}
+          initialText={rawChapter.rawText}
           isMultiChapter={doc.chapters.length > 1}
           onSave={(newTitle, newRawText) => {
             setEditModalOpen(false);

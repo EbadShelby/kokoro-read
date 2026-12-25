@@ -36,6 +36,7 @@ export const DEFAULT_PREFERENCES: ReaderPreferences = {
   autoAdvanceChapter: true,
   showVoiceDetails: false,
   showOtherLanguages: false,
+  pronunciationRules: [],
 };
 
 export function loadPreferences(): ReaderPreferences {

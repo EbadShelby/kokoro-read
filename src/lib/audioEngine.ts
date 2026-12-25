@@ -1,15 +1,21 @@
 import type {
   AlignedWordTiming,
   ChapterContent,
+  PronunciationRule,
   TextChunk,
 } from '../../shared/types';
-import { alignChunkTimings, estimateTimingsFromDuration } from './aligner';
+import { estimateTimingsFromDuration } from './aligner';
 import { requestTtsChunk } from './api';
 import {
   base64ToArrayBuffer,
   getCachedChunkAudio,
   putCachedChunkAudio,
 } from './audioCache';
+import {
+  alignPreparedChunkTimings,
+  prepareChunkForTts,
+  serializePronunciationRules,
+} from './pronunciation';
 
 export type PlaybackStatus = 'idle' | 'buffering' | 'playing' | 'paused' | 'ended' | 'error';
 
@@ -51,6 +57,8 @@ export class KokoroAudioEngine {
   private kokoroBaseUrl: string;
   private playbackRate: number;
   private paragraphPauseMs: number;
+  private pronunciationRules: PronunciationRule[];
+  private rulesSignature: string;
   private callbacks: AudioEngineCallbacks;
 
   private players: [HTMLAudioElement, HTMLAudioElement];
@@ -77,6 +85,7 @@ export class KokoroAudioEngine {
     kokoroBaseUrl: string;
     speed: number;
     paragraphPauseMs: number;
+    pronunciationRules?: PronunciationRule[];
     initialWordIndex?: number;
     callbacks: AudioEngineCallbacks;
   }) {
@@ -85,6 +94,8 @@ export class KokoroAudioEngine {
     this.kokoroBaseUrl = options.kokoroBaseUrl;
     this.playbackRate = options.speed;
     this.paragraphPauseMs = options.paragraphPauseMs;
+    this.pronunciationRules = options.pronunciationRules ?? [];
+    this.rulesSignature = serializePronunciationRules(this.pronunciationRules);
     this.callbacks = options.callbacks;
 
     const a = new Audio();
@@ -118,7 +129,7 @@ export class KokoroAudioEngine {
   }
 
   private chunkKey(chunkId: number): string {
-    return `${this.chapter.id}:${chunkId}:${this.voiceSpec}:${this.kokoroBaseUrl}`;
+    return `${this.chapter.id}:${chunkId}:${this.voiceSpec}:${this.kokoroBaseUrl}:${this.rulesSignature}`;
   }
 
   private setStatus(status: PlaybackStatus, errorMessage?: string): void {
@@ -179,6 +190,27 @@ export class KokoroAudioEngine {
       this.stopPlayersOnly();
       this.currentEntry = null;
       this.setStatus('paused');
+    }
+  }
+
+  public setPronunciationRules(rules: PronunciationRule[]): void {
+    const nextSig = serializePronunciationRules(rules);
+    if (nextSig === this.rulesSignature) return;
+    const wasPlaying = this.status === 'playing' || this.status === 'buffering';
+    const resumeWord = this.currentWordIndex;
+
+    this.abortAllInFlight();
+    this.pronunciationRules = rules;
+    this.rulesSignature = nextSig;
+
+    if (wasPlaying) {
+      void this.playFromWord(resumeWord);
+    } else {
+      this.stopPlayersOnly();
+      this.currentEntry = null;
+      if (this.status !== 'idle') {
+        this.setStatus('paused');
+      }
     }
   }
 
@@ -505,19 +537,23 @@ export class KokoroAudioEngine {
 
     const controller = new AbortController();
     this.abortControllers.set(key, controller);
+    const prepared = prepareChunkForTts(chunk, this.pronunciationRules);
 
     const buildEntry = (
       audioBytes: ArrayBuffer,
       mimeType: string,
-      timestamps: Parameters<typeof alignChunkTimings>[1],
+      timestamps: Parameters<typeof alignPreparedChunkTimings>[2],
       timingSource: 'kokoro' | 'estimated',
     ): CachedChunkAudio => {
       const objectUrl = bufferToObjectUrl(audioBytes, mimeType);
       const estimatedFallbackDur = Math.max(0.4, chunk.tokens.length * 0.32);
-      const timings =
-        timingSource === 'kokoro' && timestamps.length > 0
-          ? alignChunkTimings(chunk.tokens, timestamps, estimatedFallbackDur)
-          : estimateTimingsFromDuration(chunk.tokens, estimatedFallbackDur);
+      const timings = alignPreparedChunkTimings(
+        chunk,
+        prepared,
+        timestamps,
+        timingSource,
+        estimatedFallbackDur,
+      );
 
       const lastEnd =
         timings.length > 0 ? timings[timings.length - 1].end : estimatedFallbackDur;
@@ -532,7 +568,7 @@ export class KokoroAudioEngine {
 
     const promise = (async (): Promise<CachedChunkAudio> => {
       // 1. Check persistent IndexedDB cache first (instant 0ms hit)
-      const persisted = await getCachedChunkAudio(chunk.ttsText, this.voiceSpec);
+      const persisted = await getCachedChunkAudio(prepared.ttsText, this.voiceSpec);
       if (persisted) {
         if (controller.signal.aborted) {
           throw new DOMException('Aborted', 'AbortError');
@@ -550,7 +586,7 @@ export class KokoroAudioEngine {
       // 2. Synthesize via Kokoro-FastAPI and persist into IndexedDB LRU cache
       const res = await requestTtsChunk(
         {
-          text: chunk.ttsText,
+          text: prepared.ttsText,
           voice: this.voiceSpec,
           speed: 1.0,
           format: 'mp3',
@@ -560,7 +596,7 @@ export class KokoroAudioEngine {
       );
 
       const audioBytes = base64ToArrayBuffer(res.audioBase64);
-      void putCachedChunkAudio(chunk.ttsText, this.voiceSpec, {
+      void putCachedChunkAudio(prepared.ttsText, this.voiceSpec, {
         audioBytes,
         mimeType: res.mimeType,
         timestamps: res.timestamps,

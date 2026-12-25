@@ -1,8 +1,19 @@
-import { Loader2, RefreshCw, Settings, Square, Trash2, Volume2, X } from 'lucide-react';
+import {
+  ArrowRight,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Settings,
+  Square,
+  Trash2,
+  Volume2,
+  X,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type {
   KokoroHealthResponse,
   KokoroVoiceInfo,
+  PronunciationRule,
   ReaderPreferences,
 } from '../../shared/types';
 import {
@@ -12,6 +23,7 @@ import {
   getAudioCacheStats,
   type AudioCacheStats,
 } from '../lib/audioCache';
+import { buildVoiceSpec } from '../lib/storage';
 import {
   playVoicePreview,
   stopVoicePreview,
@@ -72,29 +84,85 @@ export function SettingsModal({
   });
   const pauseIdx = closestPauseIndex(prefs.paragraphPauseMs);
   const [previewStatus, setPreviewStatus] = useState<PreviewStatus>('idle');
+  const [previewTargetId, setPreviewTargetId] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [cacheStats, setCacheStats] = useState<AudioCacheStats>({ count: 0, totalBytes: 0 });
+  const [ruleFrom, setRuleFrom] = useState('');
+  const [ruleTo, setRuleTo] = useState('');
+  const [ruleReplaceDisplay, setRuleReplaceDisplay] = useState(false);
+
+  const rules = prefs.pronunciationRules ?? [];
 
   useEffect(() => {
     void getAudioCacheStats().then(setCacheStats);
     return () => stopVoicePreview();
   }, []);
 
-  const handleTogglePreview = () => {
-    if (previewStatus !== 'idle') {
+  const handleTogglePreview = (targetId = 'voice', customText?: string) => {
+    if (previewStatus !== 'idle' && previewTargetId === targetId) {
       stopVoicePreview();
+      setPreviewTargetId(null);
       return;
     }
     setPreviewError(null);
+    setPreviewTargetId(targetId);
     void playVoicePreview({
-      voiceSpec: prefs.voice,
+      voiceSpec: targetId === 'voice' ? prefs.voice : buildVoiceSpec(prefs),
       speed: prefs.speed,
       kokoroBaseUrl: prefs.kokoroBaseUrl,
+      text: customText,
       onStatusChange: (st) => {
         setPreviewStatus(st);
-        if (st === 'idle') void getAudioCacheStats().then(setCacheStats);
+        if (st === 'idle') {
+          setPreviewTargetId(null);
+          void getAudioCacheStats().then(setCacheStats);
+        }
       },
       onError: setPreviewError,
+    });
+  };
+
+  const handleAddRule = () => {
+    const from = ruleFrom.trim();
+    const to = ruleTo.trim();
+    if (!from || !to) return;
+
+    const id =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `rule_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    const nextRule: PronunciationRule = {
+      id,
+      from,
+      to,
+      replaceDisplay: ruleReplaceDisplay,
+      enabled: true,
+    };
+
+    onChange({ pronunciationRules: [nextRule, ...rules] });
+    setRuleFrom('');
+    setRuleTo('');
+    setRuleReplaceDisplay(false);
+  };
+
+  const handleToggleRule = (id: string, enabled: boolean) => {
+    onChange({
+      pronunciationRules: rules.map((r) => (r.id === id ? { ...r, enabled } : r)),
+    });
+  };
+
+  const handleToggleRuleDisplay = (id: string) => {
+    onChange({
+      pronunciationRules: rules.map((r) =>
+        r.id === id ? { ...r, replaceDisplay: !r.replaceDisplay } : r,
+      ),
+    });
+  };
+
+  const handleDeleteRule = (id: string) => {
+    onChange({
+      pronunciationRules: rules.filter((r) => r.id !== id),
     });
   };
 
@@ -192,21 +260,32 @@ export function SettingsModal({
                 </select>
                 <button
                   type="button"
-                  onClick={handleTogglePreview}
+                  onClick={() => handleTogglePreview('voice')}
                   className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
                   style={{
                     backgroundColor:
-                      previewStatus !== 'idle' ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+                      previewTargetId === 'voice' && previewStatus !== 'idle'
+                        ? 'var(--accent-soft)'
+                        : 'var(--bg-canvas)',
                     borderColor:
-                      previewStatus !== 'idle' ? 'var(--accent)' : 'var(--border-strong)',
-                    color: previewStatus !== 'idle' ? 'var(--accent)' : 'var(--text-ui)',
+                      previewTargetId === 'voice' && previewStatus !== 'idle'
+                        ? 'var(--accent)'
+                        : 'var(--border-strong)',
+                    color:
+                      previewTargetId === 'voice' && previewStatus !== 'idle'
+                        ? 'var(--accent)'
+                        : 'var(--text-ui)',
                   }}
-                  title={previewStatus === 'playing' ? 'Stop preview' : 'Preview voice'}
+                  title={
+                    previewTargetId === 'voice' && previewStatus === 'playing'
+                      ? 'Stop preview'
+                      : 'Preview voice'
+                  }
                   aria-label="Preview voice"
                 >
-                  {previewStatus === 'loading' ? (
+                  {previewTargetId === 'voice' && previewStatus === 'loading' ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : previewStatus === 'playing' ? (
+                  ) : previewTargetId === 'voice' && previewStatus === 'playing' ? (
                     <Square className="h-3.5 w-3.5 fill-current" />
                   ) : (
                     <Volume2 className="h-4 w-4" />
@@ -259,6 +338,177 @@ export function SettingsModal({
                 ariaLabel="Show other languages"
               />
             </div>
+          </section>
+
+          {/* Pronunciation & Name Replacements */}
+          <section className="space-y-3">
+            <div>
+              <h3
+                className="text-xs font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Pronunciation Rules
+              </h3>
+              <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                Fix flipped names (like Kai Yang → Yang Kai) or mispronounced words across every chapter.
+              </p>
+            </div>
+
+            <div
+              className="space-y-2.5 rounded-2xl border p-3"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={ruleFrom}
+                  onChange={(e) => setRuleFrom(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddRule();
+                  }}
+                  placeholder="Text (e.g. Kai Yang)"
+                  className="min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-ui)',
+                  }}
+                />
+                <ArrowRight
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: 'var(--text-muted)' }}
+                />
+                <input
+                  type="text"
+                  value={ruleTo}
+                  onChange={(e) => setRuleTo(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddRule();
+                  }}
+                  placeholder="Speak as (e.g. Yang Kai)"
+                  className="min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-ui)',
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={!ruleFrom.trim() || !ruleTo.trim()}
+                  onClick={handleAddRule}
+                  className="flex h-[30px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-xs font-medium transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-contrast)',
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add</span>
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-0.5">
+                <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Also replace text on screen
+                </span>
+                <ToggleSwitch
+                  checked={ruleReplaceDisplay}
+                  onChange={setRuleReplaceDisplay}
+                  ariaLabel="Also replace text on screen"
+                />
+              </div>
+            </div>
+
+            {rules.length > 0 && (
+              <div className="space-y-1.5">
+                {rules.map((rule) => {
+                  const targetKey = `rule:${rule.id}`;
+                  const isThisPreview =
+                    previewTargetId === targetKey && previewStatus !== 'idle';
+                  return (
+                    <div
+                      key={rule.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-subtle)',
+                        opacity: rule.enabled ? 1 : 0.55,
+                      }}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate font-medium">{rule.from}</span>
+                          <ArrowRight
+                            className="h-3 w-3 shrink-0"
+                            style={{ color: 'var(--text-muted)' }}
+                          />
+                          <span
+                            className="truncate font-medium"
+                            style={{ color: 'var(--accent)' }}
+                          >
+                            {rule.to}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleRuleDisplay(rule.id)}
+                          className="mt-0.5 text-[10.5px] transition hover:underline"
+                          style={{ color: 'var(--text-muted)' }}
+                          title="Click to switch between Audio only and Screen + Audio"
+                        >
+                          {rule.replaceDisplay ? 'Screen + Audio' : 'Audio only'}
+                        </button>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePreview(targetKey, rule.to)}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                          style={{
+                            borderColor: isThisPreview
+                              ? 'var(--accent)'
+                              : 'var(--border-subtle)',
+                            color: isThisPreview ? 'var(--accent)' : 'var(--text-muted)',
+                          }}
+                          title={`Test how "${rule.to}" sounds`}
+                          aria-label={`Preview ${rule.to}`}
+                        >
+                          {isThisPreview && previewStatus === 'loading' ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : isThisPreview && previewStatus === 'playing' ? (
+                            <Square className="h-3 w-3 fill-current" />
+                          ) : (
+                            <Volume2 className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+
+                        <ToggleSwitch
+                          checked={rule.enabled}
+                          onChange={(checked) => handleToggleRule(rule.id, checked)}
+                          ariaLabel={`Toggle rule ${rule.from}`}
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRule(rule.id)}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg transition hover:bg-red-500/15 hover:text-red-400"
+                          style={{ color: 'var(--text-muted)' }}
+                          aria-label={`Delete rule ${rule.from}`}
+                          title="Delete rule"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {/* Appearance */}

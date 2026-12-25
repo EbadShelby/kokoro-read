@@ -1,5 +1,5 @@
 import { CheckCircle2, Download, Loader2, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChapterContent, KokoroVoiceInfo, ReaderPreferences } from '../../shared/types';
 import { hasCachedChunkAudio } from '../lib/audioCache';
 import {
@@ -8,6 +8,7 @@ import {
   type ExportProgress,
   type SubtitleFormat,
 } from '../lib/exportAudio';
+import { prepareChunkForTts } from '../lib/pronunciation';
 import { buildVoiceSpec } from '../lib/storage';
 import { formatVoiceLabel } from '../lib/voices';
 import { ToggleSwitch } from './ToggleSwitch';
@@ -47,12 +48,18 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
     chapter.chunks.length > 0 &&
     cachedCount >= chapter.chunks.length;
 
+  const audioOnlyRules = useMemo(
+    () => (prefs.pronunciationRules ?? []).filter((r) => !r.replaceDisplay),
+    [prefs.pronunciationRules],
+  );
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       let hits = 0;
       for (const c of chapter.chunks) {
-        if (await hasCachedChunkAudio(c.ttsText, voiceSpec)) hits++;
+        const prepared = prepareChunkForTts(c, audioOnlyRules);
+        if (await hasCachedChunkAudio(prepared.ttsText, voiceSpec)) hits++;
       }
       if (!cancelled) setCachedCount(hits);
     })();
@@ -60,7 +67,7 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
       cancelled = true;
       abortRef.current?.abort();
     };
-  }, [chapter, voiceSpec]);
+  }, [audioOnlyRules, chapter, voiceSpec]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -89,6 +96,7 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
         voiceSpec,
         kokoroBaseUrl: prefs.kokoroBaseUrl,
         subtitleFormat,
+        pronunciationRules: audioOnlyRules,
         signal: controller.signal,
         onProgress: setProgress,
       });

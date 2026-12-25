@@ -120,6 +120,15 @@ export type FontFamily =
   | 'garamond'
   | 'mono';
 
+export interface PronunciationRule {
+  id: string;
+  from: string;
+  to: string;
+  replaceDisplay?: boolean;
+  caseSensitive?: boolean;
+  enabled: boolean;
+}
+
 export interface ReaderPreferences {
   kokoroBaseUrl: string;
   voice: string;
@@ -138,6 +147,7 @@ export interface ReaderPreferences {
   autoAdvanceChapter: boolean;
   showVoiceDetails: boolean;
   showOtherLanguages: boolean;
+  pronunciationRules: PronunciationRule[];
 }
 
 export interface AlignedWordTiming {

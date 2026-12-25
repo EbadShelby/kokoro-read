@@ -5,29 +5,29 @@
 <h1 align="center">Kokoro Read</h1>
 
 <p align="center">
-  A Google Reading Mode–inspired, distraction-free local TTS reader powered by <a href="https://github.com/remsky/Kokoro-FastAPI">Kokoro-FastAPI</a>.
+  A local TTS reader inspired by Google Reading Mode and ElevenReader, powered by <a href="https://github.com/remsky/Kokoro-FastAPI">Kokoro-FastAPI</a>.
 </p>
 
-Paste text/Markdown or drop `.txt`, `.md`, `.epub`, or `.pdf` files and start listening right away with live, zero-drift cumulative word highlighting.
+Paste text or Markdown, or drop `.txt`, `.md`, `.epub`, and `.pdf` files to start listening right away with live word highlighting.
 
 ## Preview
 
 ### Home
-![Kokoro Read — Home](docs/preview-home.jpg)
+![Kokoro Read Home](docs/preview-home.jpg)
 
 ### Reading Mode
-![Kokoro Read — Reading Mode](docs/preview-reader.jpg)
+![Kokoro Read Reading Mode](docs/preview-reader.jpg)
 
 ## Features
 
-- **Instant Paste & File Upload:** Paste plain text or Markdown (`Ctrl+V` anywhere), drop `.txt`, `.md`, `.epub` (with chapter navigation & auto-advance), or `.pdf` files, and jump straight into the next chapter with **1-click Paste next chapter**.
-- **Google Reading Mode UX:** Clean top read-time pill, chapter progress hairline, soft bottom vignette fade, smart auto-scroll with manual-scroll pause, and `⚙` / `Tt` popovers.
-- **Zero-Drift Word Sync:** Splits text into 1–2 sentence rolling chunks, prefetches 3 chunks ahead via dual `<audio>` elements, and runs a per-chunk monotonic sequence aligner so Kokoro normalizations (`"Chapter 1"`, `"jet-black"`, `"$4.50"`, quotes) never desync highlights.
-- **Voices, Blending & Previews:** Loads all voices from Kokoro-FastAPI (clean English names by default, optional voice IDs/grades and other languages in Settings), 1-click voice previews, **2-voice Kokoro blending**, and instant pitch-preserving speed control (`0.7×`–`2.0×`).
-- **12 Themes & 10 Reading Fonts:** Warm, Black, Sepia, Light, Catppuccin (*Mocha*, *Macchiato*, *Frappé*, *Latte*), Dracula, Nord, and Gruvbox (*Dark*, *Light*), paired with 10 curated reading fonts (*Inter, Lexend, Atkinson Hyperlegible, Source Sans, Literata, Lora, Merriweather, Newsreader, EB Garamond, JetBrains Mono*) and `Compact / Normal / Relaxed` spacing + `Narrow / Comfortable / Wide` page widths.
-- **Offline Audio Cache & MP3 Export:** Persistent 150 MB LRU audio cache in `IndexedDB` for instant resume/replay, plus 1-click **Download MP3** (with optional `.srt` or `.vtt` captions).
-- **Local Library & Editor:** Stores up to 200 recent reads with automatic deduplication, searchable library modal, and an inline chapter editor/cleaner.
-- **OS Media Controls:** Integrates with the browser `Media Session API` (MPRIS on Linux, media keys on macOS/Windows) to play, pause, and skip sentences from anywhere.
+- **Quick Paste & Uploads:** Paste plain text or Markdown (`Ctrl+V` anywhere), upload `.txt`, `.md`, `.epub` (with chapter switching and auto-advance), or `.pdf` files, and load the next chapter in one click with **Paste next chapter**.
+- **Distraction-Free Reader:** Clean reading canvas with a live remaining read-time pill, chapter progress bar, bottom text fade, smart auto-scroll that pauses when you scroll manually, and compact `⚙` / `Tt` popovers.
+- **Word-Level Sync:** Splits chapters into short sentence chunks, prefetches 3 chunks ahead, and aligns Kokoro word timestamps back to the original formatted text so numbers, quotes, and hyphenated words stay in sync.
+- **Voices, Blending & Pronunciation Rules:** Loads all voices from Kokoro-FastAPI (minimal English names by default, with optional IDs/grades and other languages in Settings), 1-click voice previews, 2-voice Kokoro blending, custom pronunciation rules (like `Kai Yang -> Yang Kai` or `Qi -> Chee`, audio only or screen + audio), and instant speed control (`0.7x` to `2.0x`).
+- **12 Themes & 10 Reading Fonts:** Warm, Black, Sepia, Light, Catppuccin (*Mocha*, *Macchiato*, *Frappé*, *Latte*), Dracula, Nord, and Gruvbox (*Dark*, *Light*), plus 10 reading fonts (*Inter, Lexend, Atkinson Hyperlegible, Source Sans, Literata, Lora, Merriweather, Newsreader, EB Garamond, JetBrains Mono*) with `Compact / Normal / Relaxed` spacing and `Narrow / Comfortable / Wide` page widths.
+- **Audio Cache & MP3 Export:** Saves synthesized audio in a 150 MB `IndexedDB` LRU cache for instant resume and replay, and exports any chapter as an `.mp3` with optional `.srt` or `.vtt` subtitles.
+- **Local Library & Editor:** Keeps up to 200 recent reads locally with automatic deduplication, a searchable library modal, and a built-in chapter editor/cleaner.
+- **OS Media Controls:** Works with hardware media keys and Linux MPRIS via the browser `Media Session API`.
 
 ## Prerequisites
 
@@ -42,7 +42,7 @@ Paste text/Markdown or drop `.txt`, `.md`, `.epub`, or `.pdf` files and start li
 docker compose up -d
 ```
 
-> Kokoro takes ~5–15 seconds on its very first boot to load the model.
+> Kokoro takes about 5 to 15 seconds on its first boot to load the model.
 
 ### 2. Install & Run Kokoro Read
 
@@ -64,24 +64,26 @@ Serves both the API and built UI at **http://localhost:3001**.
 
 ## Optional GPU Setup
 
-Once your host GPU is ready for Docker, stop the CPU container and start the GPU profile:
+Once Docker has GPU access on your machine, stop the CPU container and start the GPU profile:
 
 ```bash
 docker compose down
 docker compose --profile gpu up -d kokoro-tts-gpu
 ```
 
-- **Windows (NVIDIA):** Works out of the box with NVIDIA drivers + Docker Desktop (WSL 2 backend).
-- **Linux (NVIDIA):** Install `nvidia-container-toolkit`, then run `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`. *(On Fedora with SELinux enforcing, also run `sudo setsebool -P container_use_devices on` if device access is blocked.)*
-- **macOS (Apple Silicon):** Docker cannot pass Metal/MPS to Linux containers; use the CPU container or run `Kokoro-FastAPI` natively (`./start-gpu_mac.sh`) and keep `http://localhost:8880` in Settings.
+- **Windows (NVIDIA):** Works out of the box with NVIDIA drivers and Docker Desktop (WSL 2 backend).
+- **Linux (NVIDIA):** Install `nvidia-container-toolkit`, then run `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`. *(On Fedora with SELinux enforcing, also run `sudo setsebool -P container_use_devices on` if GPU access is blocked.)*
+- **macOS (Apple Silicon):** Docker cannot pass Metal/MPS to Linux containers. Use the CPU container, or run `Kokoro-FastAPI` natively (`./start-gpu_mac.sh`) and keep `http://localhost:8880` in Settings.
 
 ## Keyboard Shortcuts (Reader)
 
-- `Space` — Play / Pause
-- `←` / `→` — Previous / Next sentence
-- `[` / `]` — Decrease / Increase reading speed
-- `Click any word` — Jump immediately to that word
-- `Esc` — Close open popover or modal
+| Shortcut | Action |
+| :--- | :--- |
+| `Space` | Play / Pause |
+| `←` / `→` | Previous / Next sentence |
+| `[` / `]` | Decrease / Increase reading speed |
+| Click any word | Jump to that word |
+| `Esc` | Close open popover or modal |
 
 ## Development & Tests
 

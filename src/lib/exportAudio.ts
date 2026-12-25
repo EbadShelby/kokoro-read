@@ -1,11 +1,11 @@
-import type { ChapterContent } from '../../shared/types';
-import { alignChunkTimings, estimateTimingsFromDuration } from './aligner';
+import type { ChapterContent, PronunciationRule } from '../../shared/types';
 import { requestTtsChunk } from './api';
 import {
   base64ToArrayBuffer,
   getCachedChunkAudio,
   putCachedChunkAudio,
 } from './audioCache';
+import { alignPreparedChunkTimings, prepareChunkForTts } from './pronunciation';
 
 export type SubtitleFormat = 'none' | 'srt' | 'vtt';
 
@@ -239,10 +239,19 @@ export async function exportChapterAudio(options: {
   voiceSpec: string;
   kokoroBaseUrl: string;
   subtitleFormat: SubtitleFormat;
+  pronunciationRules?: PronunciationRule[];
   signal: AbortSignal;
   onProgress: (progress: ExportProgress) => void;
 }): Promise<ExportResult> {
-  const { chapter, voiceSpec, kokoroBaseUrl, subtitleFormat, signal, onProgress } = options;
+  const {
+    chapter,
+    voiceSpec,
+    kokoroBaseUrl,
+    subtitleFormat,
+    pronunciationRules = [],
+    signal,
+    onProgress,
+  } = options;
   const total = chapter.chunks.length;
   const mp3Parts: Uint8Array[] = [];
   const cues: SubtitleCue[] = [];
@@ -256,11 +265,12 @@ export async function exportChapterAudio(options: {
     }
 
     const chunk = chapter.chunks[i];
+    const prepared = prepareChunkForTts(chunk, pronunciationRules);
     let audioBytes: ArrayBuffer;
     let timestamps;
     let timingSource: 'kokoro' | 'estimated';
 
-    const cached = await getCachedChunkAudio(chunk.ttsText, voiceSpec);
+    const cached = await getCachedChunkAudio(prepared.ttsText, voiceSpec);
     if (cached) {
       cachedHits++;
       audioBytes = cached.audioBytes;
@@ -269,7 +279,7 @@ export async function exportChapterAudio(options: {
     } else {
       const res = await requestTtsChunk(
         {
-          text: chunk.ttsText,
+          text: prepared.ttsText,
           voice: voiceSpec,
           speed: 1.0,
           format: 'mp3',
@@ -280,7 +290,7 @@ export async function exportChapterAudio(options: {
       audioBytes = base64ToArrayBuffer(res.audioBase64);
       timestamps = res.timestamps;
       timingSource = res.timingSource;
-      void putCachedChunkAudio(chunk.ttsText, voiceSpec, {
+      void putCachedChunkAudio(prepared.ttsText, voiceSpec, {
         audioBytes,
         mimeType: res.mimeType,
         timestamps,
@@ -291,13 +301,13 @@ export async function exportChapterAudio(options: {
     const { frames, durationSeconds } = stripMp3MetadataAndMeasure(audioBytes);
     mp3Parts.push(frames);
 
-    const aligned =
-      timingSource === 'kokoro' && timestamps.length > 0
-        ? alignChunkTimings(chunk.tokens, timestamps, durationSeconds)
-        : estimateTimingsFromDuration(
-            chunk.tokens,
-            durationSeconds || Math.max(0.5, chunk.tokens.length * 0.32),
-          );
+    const aligned = alignPreparedChunkTimings(
+      chunk,
+      prepared,
+      timestamps,
+      timingSource,
+      durationSeconds || Math.max(0.5, chunk.tokens.length * 0.32),
+    );
 
     const chunkDuration =
       durationSeconds > 0
