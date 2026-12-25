@@ -3,8 +3,10 @@ import {
   ArrowDown,
   ChevronLeft,
   ChevronRight,
+  Download,
   Loader2,
   Pause,
+  Pencil,
   Play,
   Settings,
   SkipBack,
@@ -20,6 +22,8 @@ import type {
 import { KokoroAudioEngine, type PlaybackStatus } from '../lib/audioEngine';
 import { getFontCssFamily } from '../lib/fonts';
 import { buildVoiceSpec } from '../lib/storage';
+import { EditChapterModal } from './EditChapterModal';
+import { ExportModal } from './ExportModal';
 import { SettingsPopover } from './SettingsPopover';
 import { TypographyPopover } from './TypographyPopover';
 
@@ -30,6 +34,7 @@ interface ReaderViewProps {
   autoStart?: boolean;
   onUpdatePrefs: (patch: Partial<ReaderPreferences>) => void;
   onProgressChange: (chapterIndex: number, wordIndex: number) => void;
+  onEditChapter: (chapterIndex: number, title: string, rawText: string) => void;
   onOpenSettings: () => void;
   onClose: () => void;
 }
@@ -51,6 +56,7 @@ export function ReaderView({
   autoStart = false,
   onUpdatePrefs,
   onProgressChange,
+  onEditChapter,
   onOpenSettings,
   onClose,
 }: ReaderViewProps) {
@@ -64,6 +70,8 @@ export function ReaderView({
   const [activePopover, setActivePopover] = useState<'settings' | 'typography' | null>(
     null,
   );
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [currentWordDisplay, setCurrentWordDisplay] = useState<number>(
     chapterIndex === doc.currentChapterIndex ? doc.currentWordIndex : 0,
   );
@@ -77,6 +85,7 @@ export function ReaderView({
   const isProgrammaticScrollRef = useRef<boolean>(false);
   const autoScrollEnabledRef = useRef<boolean>(prefs.autoScroll);
   const isFollowingRef = useRef<boolean>(true);
+  const pendingAutoStartRef = useRef<boolean>(autoStart);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   autoScrollEnabledRef.current = prefs.autoScroll;
@@ -234,7 +243,8 @@ export function ReaderView({
       } else {
         scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'instant' });
       }
-      if (autoStart) {
+      if (pendingAutoStartRef.current) {
+        pendingAutoStartRef.current = false;
         void engine.play();
       }
     });
@@ -246,9 +256,92 @@ export function ReaderView({
       engine.dispose();
       engineRef.current = null;
     };
-    // Intentionally recreate engine only when document or chapter changes
+    // Recreate engine when document, chapter, or edited chapter text changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc.id, chapterIndex]);
+  }, [doc.id, chapterIndex, chapter.rawText]);
+
+  // OS Media Session API (MPRIS / Hyprland Waybar / hardware media keys)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+
+    try {
+      ms.metadata = new MediaMetadata({
+        title: chapter.title || doc.title,
+        artist: doc.chapters.length > 1 ? doc.title : 'Kokoro Read',
+        album: 'Kokoro Read',
+      });
+    } catch {
+      // MediaMetadata may not be constructed in restricted contexts
+    }
+
+    const bind = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // Unsupported action in this browser
+      }
+    };
+
+    bind('play', () => {
+      void engineRef.current?.play();
+    });
+    bind('pause', () => {
+      engineRef.current?.pause();
+    });
+    bind('stop', () => {
+      engineRef.current?.pause();
+    });
+    bind('previoustrack', () => {
+      void engineRef.current?.skipChunk(-1);
+    });
+    bind('nexttrack', () => {
+      void engineRef.current?.skipChunk(1);
+    });
+    bind('seekbackward', () => {
+      void engineRef.current?.skipChunk(-1);
+    });
+    bind('seekforward', () => {
+      void engineRef.current?.skipChunk(1);
+    });
+
+    return () => {
+      bind('play', null);
+      bind('pause', null);
+      bind('stop', null);
+      bind('previoustrack', null);
+      bind('nexttrack', null);
+      bind('seekbackward', null);
+      bind('seekforward', null);
+      ms.playbackState = 'none';
+    };
+  }, [chapter.title, doc.chapters.length, doc.title]);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    navigator.mediaSession.playbackState =
+      status === 'playing' || status === 'buffering' ? 'playing' : 'paused';
+  }, [status]);
+
+  // Auto-advance to the next chapter in multi-chapter EPUBs when enabled
+  useEffect(() => {
+    if (
+      status !== 'ended' ||
+      !prefs.autoAdvanceChapter ||
+      chapterIndex >= doc.chapters.length - 1
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      pendingAutoStartRef.current = true;
+      setChapterIndex((prev) => {
+        const next = Math.min(doc.chapters.length - 1, prev + 1);
+        onProgressChange(next, 0);
+        return next;
+      });
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [chapterIndex, doc.chapters.length, onProgressChange, prefs.autoAdvanceChapter, status]);
 
   // Sync live speed changes without recreating engine or re-fetching chunks
   useEffect(() => {
@@ -347,8 +440,10 @@ export function ReaderView({
     scrollToWord(idx, 'smooth');
   };
 
-  const switchChapter = (nextIdx: number) => {
+  const switchChapter = (nextIdx: number, shouldPlay = false) => {
     if (nextIdx < 0 || nextIdx >= doc.chapters.length) return;
+    pendingAutoStartRef.current =
+      shouldPlay || status === 'playing' || status === 'buffering';
     setChapterIndex(nextIdx);
     onProgressChange(nextIdx, 0);
   };
@@ -433,16 +528,47 @@ export function ReaderView({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition hover:bg-white/10"
-            style={{ color: 'var(--text-ui)' }}
-            aria-label="Close reader"
-            title="Back to Paste / Library"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setActivePopover(null);
+                engineRef.current?.pause();
+                setEditModalOpen(true);
+              }}
+              className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label="Edit text or rename title"
+              title="Edit text & title"
+            >
+              <Pencil className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActivePopover(null);
+                setExportModalOpen(true);
+              }}
+              className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label="Export audio"
+              title="Export MP3 / Subtitles"
+            >
+              <Download className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+              style={{ color: 'var(--text-ui)' }}
+              aria-label="Close reader"
+              title="Back to Paste / Library"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Hairline reading progress indicator */}
@@ -646,6 +772,28 @@ export function ReaderView({
         <div className="fixed bottom-24 right-4 z-40 sm:left-1/2 sm:right-auto sm:translate-x-[-60px]">
           <TypographyPopover prefs={prefs} onChange={onUpdatePrefs} />
         </div>
+      )}
+
+      {editModalOpen && (
+        <EditChapterModal
+          initialTitle={doc.chapters.length > 1 ? chapter.title : doc.title}
+          initialText={chapter.rawText}
+          isMultiChapter={doc.chapters.length > 1}
+          onSave={(newTitle, newRawText) => {
+            setEditModalOpen(false);
+            onEditChapter(chapterIndex, newTitle, newRawText);
+          }}
+          onClose={() => setEditModalOpen(false)}
+        />
+      )}
+
+      {exportModalOpen && (
+        <ExportModal
+          chapter={chapter}
+          prefs={prefs}
+          voices={voices}
+          onClose={() => setExportModalOpen(false)}
+        />
       )}
 
       {/* Bottom 3-Button Google Reading Mode Dock */}

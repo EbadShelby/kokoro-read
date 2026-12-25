@@ -1,10 +1,22 @@
-import { RefreshCw, Settings, Trash2, X } from 'lucide-react';
-import { useEffect } from 'react';
+import { Loader2, RefreshCw, Settings, Square, Trash2, Volume2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type {
   KokoroHealthResponse,
   KokoroVoiceInfo,
   ReaderPreferences,
 } from '../../shared/types';
+import {
+  AUDIO_CACHE_MAX_BYTES,
+  clearAudioCache,
+  formatBytes,
+  getAudioCacheStats,
+  type AudioCacheStats,
+} from '../lib/audioCache';
+import {
+  playVoicePreview,
+  stopVoicePreview,
+  type PreviewStatus,
+} from '../lib/voicePreview';
 import { formatVoiceLabel, getGroupedVoices } from '../lib/voices';
 import { ThemePicker } from './ThemePicker';
 import { ToggleSwitch } from './ToggleSwitch';
@@ -59,6 +71,37 @@ export function SettingsModal({
     alwaysIncludeIds: [prefs.voice, prefs.blendVoice],
   });
   const pauseIdx = closestPauseIndex(prefs.paragraphPauseMs);
+  const [previewStatus, setPreviewStatus] = useState<PreviewStatus>('idle');
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [cacheStats, setCacheStats] = useState<AudioCacheStats>({ count: 0, totalBytes: 0 });
+
+  useEffect(() => {
+    void getAudioCacheStats().then(setCacheStats);
+    return () => stopVoicePreview();
+  }, []);
+
+  const handleTogglePreview = () => {
+    if (previewStatus !== 'idle') {
+      stopVoicePreview();
+      return;
+    }
+    setPreviewError(null);
+    void playVoicePreview({
+      voiceSpec: prefs.voice,
+      speed: prefs.speed,
+      kokoroBaseUrl: prefs.kokoroBaseUrl,
+      onStatusChange: (st) => {
+        setPreviewStatus(st);
+        if (st === 'idle') void getAudioCacheStats().then(setCacheStats);
+      },
+      onError: setPreviewError,
+    });
+  };
+
+  const handleClearAudioCache = async () => {
+    await clearAudioCache();
+    setCacheStats({ count: 0, totalBytes: 0 });
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -125,27 +168,54 @@ export function SettingsModal({
               >
                 Default voice
               </label>
-              <select
-                id="settings-default-voice"
-                value={prefs.voice}
-                onChange={(e) => onChange({ voice: e.target.value })}
-                className="w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text-ui)',
-                }}
-              >
-                {voiceGroups.map((group) => (
-                  <optgroup key={group.key} label={group.label}>
-                    {group.voices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {formatVoiceLabel(v, prefs.showVoiceDetails)}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
+              <div className="flex items-center gap-2">
+                <select
+                  id="settings-default-voice"
+                  value={prefs.voice}
+                  onChange={(e) => onChange({ voice: e.target.value })}
+                  className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-ui)',
+                  }}
+                >
+                  {voiceGroups.map((group) => (
+                    <optgroup key={group.key} label={group.label}>
+                      {group.voices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {formatVoiceLabel(v, prefs.showVoiceDetails)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleTogglePreview}
+                  className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  style={{
+                    backgroundColor:
+                      previewStatus !== 'idle' ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+                    borderColor:
+                      previewStatus !== 'idle' ? 'var(--accent)' : 'var(--border-strong)',
+                    color: previewStatus !== 'idle' ? 'var(--accent)' : 'var(--text-ui)',
+                  }}
+                  title={previewStatus === 'playing' ? 'Stop preview' : 'Preview voice'}
+                  aria-label="Preview voice"
+                >
+                  {previewStatus === 'loading' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : previewStatus === 'playing' ? (
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                  ) : (
+                    <Volume2 className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+              {previewError && (
+                <div className="mt-1 text-xs text-red-400">{previewError}</div>
+              )}
             </div>
 
             <div
@@ -272,6 +342,26 @@ export function SettingsModal({
                 })}
               </div>
             </div>
+
+            <div
+              className="flex items-center justify-between gap-4 rounded-xl border px-3.5 py-3"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div>
+                <div className="text-sm font-medium">Auto-advance chapters</div>
+                <div className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Automatically continue to the next chapter in multi-chapter EPUBs
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={prefs.autoAdvanceChapter}
+                onChange={(checked) => onChange({ autoAdvanceChapter: checked })}
+                ariaLabel="Auto-advance chapters"
+              />
+            </div>
           </section>
 
           {/* Kokoro Server */}
@@ -330,26 +420,60 @@ export function SettingsModal({
             </div>
           </section>
 
-          {/* Local Library */}
-          {savedDocsCount > 0 && (
-            <section
-              className="flex items-center justify-between border-t pt-4"
-              style={{ borderColor: 'var(--border-subtle)' }}
+          {/* Storage & Audio Cache */}
+          <section
+            className="space-y-2.5 border-t pt-4"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <h3
+              className="text-xs font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
             >
+              Local Storage
+            </h3>
+
+            <div className="flex items-center justify-between gap-3">
               <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                {savedDocsCount} saved {savedDocsCount === 1 ? 'read' : 'reads'} in browser storage
+                Audio cache:{' '}
+                <span className="font-mono" style={{ color: 'var(--text-ui)' }}>
+                  {formatBytes(cacheStats.totalBytes)}
+                </span>{' '}
+                / {formatBytes(AUDIO_CACHE_MAX_BYTES)} ({cacheStats.count}{' '}
+                {cacheStats.count === 1 ? 'chunk' : 'chunks'})
               </div>
               <button
                 type="button"
-                onClick={onClearLibrary}
-                className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium text-red-400 transition hover:bg-red-500/10"
-                style={{ borderColor: 'rgba(239, 68, 68, 0.3)' }}
+                disabled={cacheStats.count === 0}
+                onClick={() => void handleClearAudioCache()}
+                className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-ui)',
+                }}
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>Clear history</span>
+                <span>Clear cache</span>
               </button>
-            </section>
-          )}
+            </div>
+
+            {savedDocsCount > 0 && (
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Reading library: {savedDocsCount}{' '}
+                  {savedDocsCount === 1 ? 'saved read' : 'saved reads'}
+                </div>
+                <button
+                  type="button"
+                  onClick={onClearLibrary}
+                  className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium text-red-400 transition hover:bg-red-500/10"
+                  style={{ borderColor: 'rgba(239, 68, 68, 0.3)' }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Clear history</span>
+                </button>
+              </div>
+            )}
+          </section>
         </div>
       </div>
     </div>

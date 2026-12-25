@@ -1,10 +1,16 @@
-import { Minus, Plus, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Loader2, Minus, Plus, SlidersHorizontal, Sparkles, Square, Volume2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type {
   HighlightMode,
   KokoroVoiceInfo,
   ReaderPreferences,
 } from '../../shared/types';
 import { buildVoiceSpec } from '../lib/storage';
+import {
+  playVoicePreview,
+  stopVoicePreview,
+  type PreviewStatus,
+} from '../lib/voicePreview';
 import { formatVoiceLabel, getGroupedVoices, type VoiceGroup } from '../lib/voices';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -71,6 +77,27 @@ export function SettingsPopover({
   });
   const effectiveVoice = buildVoiceSpec(prefs);
   const pauseIdx = closestPauseIndex(prefs.paragraphPauseMs);
+  const [previewStatus, setPreviewStatus] = useState<PreviewStatus>('idle');
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => stopVoicePreview();
+  }, []);
+
+  const handleTogglePreview = () => {
+    if (previewStatus !== 'idle') {
+      stopVoicePreview();
+      return;
+    }
+    setPreviewError(null);
+    void playVoicePreview({
+      voiceSpec: effectiveVoice,
+      speed: prefs.speed,
+      kokoroBaseUrl: prefs.kokoroBaseUrl,
+      onStatusChange: setPreviewStatus,
+      onError: setPreviewError,
+    });
+  };
 
   const primaryVoiceObj =
     voices.find((v) => v.id === prefs.voice) ?? { id: prefs.voice, name: prefs.voice };
@@ -130,22 +157,56 @@ export function SettingsPopover({
           >
             Voice
           </label>
-          <select
-            id="primary-voice"
-            value={prefs.voice}
-            onChange={(e) => onChange({ voice: e.target.value })}
-            className="w-full rounded-xl border px-3 py-2 text-sm outline-none transition focus:border-[var(--accent)]"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-strong)',
-              color: 'var(--text-ui)',
-            }}
-          >
-            <VoiceOptions
-              groups={voiceGroups}
-              showVoiceDetails={prefs.showVoiceDetails}
-            />
-          </select>
+          <div className="flex items-center gap-2">
+            <select
+              id="primary-voice"
+              value={prefs.voice}
+              onChange={(e) => onChange({ voice: e.target.value })}
+              className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-sm outline-none transition focus:border-[var(--accent)]"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-ui)',
+              }}
+            >
+              <VoiceOptions
+                groups={voiceGroups}
+                showVoiceDetails={prefs.showVoiceDetails}
+              />
+            </select>
+
+            <button
+              type="button"
+              onClick={handleTogglePreview}
+              className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              style={{
+                backgroundColor:
+                  previewStatus !== 'idle' ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+                borderColor:
+                  previewStatus !== 'idle' ? 'var(--accent)' : 'var(--border-strong)',
+                color: previewStatus !== 'idle' ? 'var(--accent)' : 'var(--text-ui)',
+              }}
+              title={
+                previewStatus === 'playing'
+                  ? 'Stop preview'
+                  : prefs.blendEnabled
+                    ? 'Preview blended voice'
+                    : 'Preview voice'
+              }
+              aria-label="Preview voice"
+            >
+              {previewStatus === 'loading' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : previewStatus === 'playing' ? (
+                <Square className="h-3.5 w-3.5 fill-current" />
+              ) : (
+                <Volume2 className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+          {previewError && (
+            <div className="mt-1 text-[11px] text-red-400">{previewError}</div>
+          )}
         </div>
 
         {/* Kokoro Voice Blending */}

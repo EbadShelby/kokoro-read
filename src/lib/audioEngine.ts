@@ -5,6 +5,11 @@ import type {
 } from '../../shared/types';
 import { alignChunkTimings, estimateTimingsFromDuration } from './aligner';
 import { requestTtsChunk } from './api';
+import {
+  base64ToArrayBuffer,
+  getCachedChunkAudio,
+  putCachedChunkAudio,
+} from './audioCache';
 
 export type PlaybackStatus = 'idle' | 'buffering' | 'playing' | 'paused' | 'ended' | 'error';
 
@@ -24,13 +29,8 @@ export interface AudioEngineCallbacks {
 const PREFETCH_LOOKAHEAD = 3;
 const VISUAL_LEAD_SECONDS = 0.025;
 
-function base64ToObjectUrl(base64: string, mimeType: string): string {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  const blob = new Blob([bytes], { type: mimeType });
+function bufferToObjectUrl(audioBytes: ArrayBuffer, mimeType: string): string {
+  const blob = new Blob([audioBytes], { type: mimeType });
   return URL.createObjectURL(blob);
 }
 
@@ -506,42 +506,79 @@ export class KokoroAudioEngine {
     const controller = new AbortController();
     this.abortControllers.set(key, controller);
 
-    const promise = requestTtsChunk(
-      {
-        text: chunk.ttsText,
-        voice: this.voiceSpec,
-        speed: 1.0,
-        format: 'mp3',
-      },
-      this.kokoroBaseUrl,
-      controller.signal,
-    )
-      .then((res) => {
-        const objectUrl = base64ToObjectUrl(res.audioBase64, res.mimeType);
-        const estimatedFallbackDur = Math.max(0.4, chunk.tokens.length * 0.32);
-        const timings =
-          res.timingSource === 'kokoro' && res.timestamps.length > 0
-            ? alignChunkTimings(chunk.tokens, res.timestamps, estimatedFallbackDur)
-            : estimateTimingsFromDuration(chunk.tokens, estimatedFallbackDur);
+    const buildEntry = (
+      audioBytes: ArrayBuffer,
+      mimeType: string,
+      timestamps: Parameters<typeof alignChunkTimings>[1],
+      timingSource: 'kokoro' | 'estimated',
+    ): CachedChunkAudio => {
+      const objectUrl = bufferToObjectUrl(audioBytes, mimeType);
+      const estimatedFallbackDur = Math.max(0.4, chunk.tokens.length * 0.32);
+      const timings =
+        timingSource === 'kokoro' && timestamps.length > 0
+          ? alignChunkTimings(chunk.tokens, timestamps, estimatedFallbackDur)
+          : estimateTimingsFromDuration(chunk.tokens, estimatedFallbackDur);
 
-        const lastEnd =
-          timings.length > 0
-            ? timings[timings.length - 1].end
-            : estimatedFallbackDur;
+      const lastEnd =
+        timings.length > 0 ? timings[timings.length - 1].end : estimatedFallbackDur;
 
-        const entry: CachedChunkAudio = {
-          objectUrl,
-          timings,
-          timingSource: res.timingSource,
-          duration: lastEnd,
-        };
+      return {
+        objectUrl,
+        timings,
+        timingSource,
+        duration: lastEnd,
+      };
+    };
+
+    const promise = (async (): Promise<CachedChunkAudio> => {
+      // 1. Check persistent IndexedDB cache first (instant 0ms hit)
+      const persisted = await getCachedChunkAudio(chunk.ttsText, this.voiceSpec);
+      if (persisted) {
+        if (controller.signal.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        const entry = buildEntry(
+          persisted.audioBytes,
+          persisted.mimeType,
+          persisted.timestamps,
+          persisted.timingSource,
+        );
         this.cache.set(key, entry);
         return entry;
-      })
-      .finally(() => {
-        this.inFlight.delete(key);
-        this.abortControllers.delete(key);
+      }
+
+      // 2. Synthesize via Kokoro-FastAPI and persist into IndexedDB LRU cache
+      const res = await requestTtsChunk(
+        {
+          text: chunk.ttsText,
+          voice: this.voiceSpec,
+          speed: 1.0,
+          format: 'mp3',
+        },
+        this.kokoroBaseUrl,
+        controller.signal,
+      );
+
+      const audioBytes = base64ToArrayBuffer(res.audioBase64);
+      void putCachedChunkAudio(chunk.ttsText, this.voiceSpec, {
+        audioBytes,
+        mimeType: res.mimeType,
+        timestamps: res.timestamps,
+        timingSource: res.timingSource,
       });
+
+      const entry = buildEntry(
+        audioBytes,
+        res.mimeType,
+        res.timestamps,
+        res.timingSource,
+      );
+      this.cache.set(key, entry);
+      return entry;
+    })().finally(() => {
+      this.inFlight.delete(key);
+      this.abortControllers.delete(key);
+    });
 
     this.inFlight.set(key, promise);
     return promise;

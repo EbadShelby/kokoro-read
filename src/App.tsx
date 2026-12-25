@@ -9,8 +9,11 @@ import { IngestView } from './components/IngestView';
 import { ReaderView } from './components/ReaderView';
 import { SettingsModal } from './components/SettingsModal';
 import { fetchHealth, fetchVoices } from './lib/api';
+import { buildChapterFromBlocks } from './lib/chunker';
+import { parseTextOrMarkdownToBlocks } from './lib/parseDocument';
 import {
   clearAllSavedDocuments,
+  computeDocumentHash,
   deleteSavedDocument,
   listSavedDocuments,
   loadPreferences,
@@ -106,6 +109,48 @@ export default function App() {
     [],
   );
 
+  const handleEditChapter = useCallback(
+    (chapterIndex: number, newTitle: string, newRawText: string) => {
+      setActiveDoc((prev) => {
+        if (!prev) return prev;
+        const target = prev.chapters[chapterIndex];
+        if (!target) return prev;
+
+        const isMd = prev.sourceType === 'md';
+        const { blocks } = parseTextOrMarkdownToBlocks(newRawText, isMd);
+        const rebuiltChapter = buildChapterFromBlocks(
+          target.id,
+          newTitle,
+          newRawText,
+          blocks,
+        );
+
+        const nextChapters = prev.chapters.map((ch, i) =>
+          i === chapterIndex ? rebuiltChapter : ch,
+        );
+        const nextWordIndex = Math.min(
+          prev.currentWordIndex,
+          Math.max(0, rebuiltChapter.totalWords - 1),
+        );
+
+        const updated: SavedDocument = {
+          ...prev,
+          title: prev.chapters.length === 1 ? newTitle : prev.title,
+          chapters: nextChapters,
+          currentWordIndex: nextWordIndex,
+          updatedAt: Date.now(),
+        };
+        updated.contentHash = computeDocumentHash(updated);
+
+        void upsertSavedDocument(updated).then(async () => {
+          setRecentDocs(await listSavedDocuments());
+        });
+        return updated;
+      });
+    },
+    [],
+  );
+
   const handleDeleteDocument = useCallback(async (id: string) => {
     await deleteSavedDocument(id);
     setRecentDocs(await listSavedDocuments());
@@ -126,6 +171,7 @@ export default function App() {
           autoStart={autoStartPlayback}
           onUpdatePrefs={handleUpdatePrefs}
           onProgressChange={handleProgressChange}
+          onEditChapter={handleEditChapter}
           onOpenSettings={() => setSettingsOpen(true)}
           onClose={() => {
             setActiveDoc(null);

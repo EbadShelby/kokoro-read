@@ -33,6 +33,7 @@ export const DEFAULT_PREFERENCES: ReaderPreferences = {
   lineHeight: 1.72,
   maxWidth: 640,
   autoScroll: true,
+  autoAdvanceChapter: true,
   showVoiceDetails: false,
   showOtherLanguages: false,
 };
