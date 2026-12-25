@@ -258,6 +258,7 @@ body,
 /* Zero-lag imperative word highlighting driven via data-state attributes */
 .reader-word {
   cursor: pointer;
+  color: var(--text-unread);
   border-radius: 4px;
   transition: color 90ms ease-out, opacity 160ms ease-out, background-color 90ms ease-out;
 }

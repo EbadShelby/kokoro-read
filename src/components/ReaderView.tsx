@@ -99,6 +99,7 @@ export function ReaderView({
 
   const engineRef = useRef<KokoroAudioEngine | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const articleRef = useRef<HTMLElement | null>(null);
   const wordElsRef = useRef<Array<HTMLSpanElement | null>>([]);
   const lastHighlightedWordRef = useRef<number>(-1);
   const lastHighlightedChunkRef = useRef<number>(-1);
@@ -106,6 +107,7 @@ export function ReaderView({
   const autoScrollEnabledRef = useRef<boolean>(prefs.autoScroll);
   const isFollowingRef = useRef<boolean>(true);
   const pendingAutoStartRef = useRef<boolean>(autoStart);
+  const initialResumeConsumedRef = useRef<boolean>(false);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   autoScrollEnabledRef.current = prefs.autoScroll;
@@ -205,11 +207,23 @@ export function ReaderView({
   // Initialize / recreate AudioEngine when chapter changes
   useEffect(() => {
     const initialWord =
-      chapterIndex === doc.currentChapterIndex
+      !initialResumeConsumedRef.current && chapterIndex === doc.currentChapterIndex
         ? Math.min(doc.currentWordIndex, Math.max(0, chapter.totalWords - 1))
         : 0;
+    initialResumeConsumedRef.current = true;
 
-    wordElsRef.current = new Array(chapter.totalWords).fill(null);
+    // Collect freshly mounted word spans directly from the DOM (immune to React ref/reuse timing)
+    const collected = new Array<HTMLSpanElement | null>(chapter.totalWords).fill(null);
+    if (articleRef.current) {
+      const spans = articleRef.current.querySelectorAll<HTMLSpanElement>('[data-word-idx]');
+      for (const span of spans) {
+        const idx = Number(span.dataset.wordIdx);
+        if (Number.isInteger(idx) && idx >= 0 && idx < collected.length) {
+          collected[idx] = span;
+        }
+      }
+    }
+    wordElsRef.current = collected;
     lastHighlightedWordRef.current = -1;
     lastHighlightedChunkRef.current = -1;
     setCurrentWordDisplay(initialWord);
@@ -255,10 +269,11 @@ export function ReaderView({
 
     engineRef.current = engine;
 
-    // Initial highlight paint after spans mount
+    // Immediately paint clean initial highlights for this chapter
+    const startChunk = engine.findChunkIndexForWord(initialWord);
+    paintHighlights(initialWord, startChunk, true);
+
     const raf = requestAnimationFrame(() => {
-      const startChunk = engine.findChunkIndexForWord(initialWord);
-      paintHighlights(initialWord, startChunk, true);
       if (initialWord > 0) {
         scrollToWord(initialWord, 'instant');
       } else {
@@ -674,6 +689,8 @@ export function ReaderView({
         style={{ fontFamily: getFontCssFamily(prefs.fontFamily) }}
       >
         <article
+          key={`${doc.id}-${chapterIndex}-${chapter.totalWords}-${chapter.rawText.length}`}
+          ref={articleRef}
           className="mx-auto space-y-6"
           style={{
             maxWidth: `${prefs.maxWidth}px`,
@@ -689,11 +706,7 @@ export function ReaderView({
             const content = blockTokens.map((token) => (
               <span key={token.globalIndex}>
                 <span
-                  ref={(el) => {
-                    wordElsRef.current[token.globalIndex] = el;
-                  }}
-                  data-state="unread"
-                  data-chunk-active="false"
+                  data-word-idx={token.globalIndex}
                   onClick={() => handleWordClick(token.globalIndex)}
                   className={`reader-word ${token.italic ? 'italic' : ''} ${
                     token.bold ? 'font-semibold' : ''

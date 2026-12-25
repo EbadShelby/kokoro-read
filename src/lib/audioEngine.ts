@@ -217,19 +217,48 @@ export class KokoroAudioEngine {
   public async play(): Promise<void> {
     if (this.chapter.chunks.length === 0) return;
 
-    // Resume directly if paused mid-chunk and voice hasn't changed
+    // Resume directly if paused mid-chunk and voice/rules haven't changed
     if (
       this.status === 'paused' &&
       this.currentEntry &&
-      this.activePlayer.src === this.currentEntry.objectUrl &&
-      !this.activePlayer.ended
+      this.activePlayer.src === this.currentEntry.objectUrl
     ) {
-      this.activePlayer.playbackRate = this.playbackRate;
+      // If paused during an inter-paragraph pause after a chunk already ended, advance cleanly
+      if (this.activePlayer.ended) {
+        const nextIdx = this.currentChunkIndex + 1;
+        if (nextIdx < this.chapter.chunks.length) {
+          const gen = ++this.generation;
+          await this.startChunk(nextIdx, null, gen);
+          return;
+        }
+        this.setStatus('ended');
+        return;
+      }
+
+      const player = this.activePlayer;
+      const gen = ++this.generation;
+      const chunkIndex = this.currentChunkIndex;
+
+      setPreservesPitch(player);
+      player.playbackRate = this.playbackRate;
+      player.onended = () => {
+        if (gen !== this.generation) return;
+        this.handleChunkEnded(chunkIndex, gen);
+      };
+      player.onerror = () => {
+        if (gen !== this.generation) return;
+        this.setStatus('error', 'Browser failed to decode synthesized audio.');
+      };
+
       try {
-        await this.activePlayer.play();
+        await player.play();
+        if (gen !== this.generation) {
+          player.pause();
+          return;
+        }
         this.setStatus('playing');
         this.startRafLoop();
-        this.prefetchAhead(this.currentChunkIndex + 1);
+        this.prefetchAhead(chunkIndex + 1);
         return;
       } catch {
         // Fall through to full playFromWord
