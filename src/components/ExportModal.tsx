@@ -1,26 +1,50 @@
 import { CheckCircle2, Download, Loader2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ChapterContent, KokoroVoiceInfo, ReaderPreferences } from '../../shared/types';
+import type {
+  ChapterContent,
+  KokoroVoiceInfo,
+  ReaderPreferences,
+} from '../../shared/types';
 import { hasCachedChunkAudio } from '../lib/audioCache';
 import {
   exportChapterAudio,
+  exportChaptersBatch,
   triggerBlobDownload,
+  type BatchExportMode,
   type ExportProgress,
   type SubtitleFormat,
 } from '../lib/exportAudio';
-import { prepareChunkForTts } from '../lib/pronunciation';
+import { applyDisplayRulesToChapter, prepareChunkForTts } from '../lib/pronunciation';
 import { buildVoiceSpec } from '../lib/storage';
 import { formatVoiceLabel } from '../lib/voices';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface ExportModalProps {
-  chapter: ChapterContent;
+  bookTitle: string;
+  chapters: ChapterContent[];
+  currentChapterIndex: number;
+  isMarkdown: boolean;
   prefs: ReaderPreferences;
   voices: KokoroVoiceInfo[];
   onClose: () => void;
 }
 
-export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProps) {
+export function ExportModal({
+  bookTitle,
+  chapters,
+  currentChapterIndex,
+  isMarkdown,
+  prefs,
+  voices,
+  onClose,
+}: ExportModalProps) {
+  const isMultiChapter = chapters.length > 1;
+  const [scope, setScope] = useState<'single' | 'batch'>('single');
+  const [fromIdx, setFromIdx] = useState(currentChapterIndex);
+  const [toIdx, setToIdx] = useState(
+    Math.min(chapters.length - 1, currentChapterIndex + 4),
+  );
+  const [batchMode, setBatchMode] = useState<BatchExportMode>('combined');
   const [includeSubtitles, setIncludeSubtitles] = useState(false);
   const [captionType, setCaptionType] = useState<'srt' | 'vtt'>('srt');
   const [cachedCount, setCachedCount] = useState<number | null>(null);
@@ -29,6 +53,22 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
   const [doneMessage, setDoneMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  const audioOnlyRules = useMemo(
+    () => (prefs.pronunciationRules ?? []).filter((r) => !r.replaceDisplay),
+    [prefs.pronunciationRules],
+  );
+
+  const currentChapter = useMemo(() => {
+    const raw = chapters[currentChapterIndex] ?? chapters[0];
+    return applyDisplayRulesToChapter(raw, prefs.pronunciationRules, isMarkdown);
+  }, [chapters, currentChapterIndex, isMarkdown, prefs.pronunciationRules]);
+
+  const selectedBatchRaw = useMemo(() => {
+    const lo = Math.max(0, Math.min(fromIdx, toIdx));
+    const hi = Math.min(chapters.length - 1, Math.max(fromIdx, toIdx));
+    return chapters.slice(lo, hi + 1);
+  }, [chapters, fromIdx, toIdx]);
 
   const voiceSpec = buildVoiceSpec(prefs);
   const primaryObj =
@@ -42,22 +82,24 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
     ? `${formatVoiceLabel(primaryObj, false)} + ${formatVoiceLabel(blendObj, false)}`
     : formatVoiceLabel(primaryObj, false);
 
-  const estMinutes = Math.max(1, Math.round(chapter.totalWords / 165));
-  const fullyCached =
-    cachedCount !== null &&
-    chapter.chunks.length > 0 &&
-    cachedCount >= chapter.chunks.length;
+  const totalSelectedWords =
+    scope === 'single'
+      ? currentChapter.totalWords
+      : selectedBatchRaw.reduce((sum, ch) => sum + ch.totalWords, 0);
+  const estMinutes = Math.max(1, Math.round(totalSelectedWords / 165));
 
-  const audioOnlyRules = useMemo(
-    () => (prefs.pronunciationRules ?? []).filter((r) => !r.replaceDisplay),
-    [prefs.pronunciationRules],
-  );
+  const fullyCached =
+    scope === 'single' &&
+    cachedCount !== null &&
+    currentChapter.chunks.length > 0 &&
+    cachedCount >= currentChapter.chunks.length;
 
   useEffect(() => {
+    if (scope !== 'single') return;
     let cancelled = false;
     void (async () => {
       let hits = 0;
-      for (const c of chapter.chunks) {
+      for (const c of currentChapter.chunks) {
         const prepared = prepareChunkForTts(c, audioOnlyRules, {
           ignoreSymbols: prefs.ignoreSymbols,
         });
@@ -69,9 +111,14 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
     })();
     return () => {
       cancelled = true;
+    };
+  }, [audioOnlyRules, currentChapter, prefs.ignoreSymbols, scope, voiceSpec]);
+
+  useEffect(() => {
+    return () => {
       abortRef.current?.abort();
     };
-  }, [audioOnlyRules, chapter, prefs.ignoreSymbols, voiceSpec]);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -90,43 +137,101 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
     setExporting(true);
     setError(null);
     setDoneMessage(null);
-    setProgress({ completed: 0, total: chapter.chunks.length, cachedHits: 0 });
 
     const subtitleFormat: SubtitleFormat = includeSubtitles ? captionType : 'none';
 
     try {
-      const result = await exportChapterAudio({
-        chapter,
-        voiceSpec,
-        kokoroBaseUrl: prefs.kokoroBaseUrl,
-        subtitleFormat,
-        pronunciationRules: audioOnlyRules,
-        ignoreSymbols: prefs.ignoreSymbols,
-        signal: controller.signal,
-        onProgress: setProgress,
-      });
+      if (scope === 'single' || selectedBatchRaw.length <= 1) {
+        const targetRaw =
+          scope === 'single' ? currentChapter : applyDisplayRulesToChapter(
+            selectedBatchRaw[0],
+            prefs.pronunciationRules,
+            isMarkdown,
+          );
+        setProgress({ completed: 0, total: targetRaw.chunks.length, cachedHits: 0 });
 
-      triggerBlobDownload(result.mp3Blob, `${result.baseFileName}.mp3`);
+        const result = await exportChapterAudio({
+          chapter: targetRaw,
+          voiceSpec,
+          kokoroBaseUrl: prefs.kokoroBaseUrl,
+          subtitleFormat,
+          pronunciationRules: audioOnlyRules,
+          ignoreSymbols: prefs.ignoreSymbols,
+          signal: controller.signal,
+          onProgress: setProgress,
+        });
 
-      if (result.subtitleText && result.subtitleFormat !== 'none') {
-        const subMime =
-          result.subtitleFormat === 'vtt'
-            ? 'text/vtt;charset=utf-8'
-            : 'text/plain;charset=utf-8';
-        const subBlob = new Blob([result.subtitleText], { type: subMime });
-        setTimeout(() => {
-          triggerBlobDownload(subBlob, `${result.baseFileName}.${result.subtitleFormat}`);
-        }, 250);
+        triggerBlobDownload(result.mp3Blob, `${result.baseFileName}.mp3`);
+
+        if (result.subtitleText && result.subtitleFormat !== 'none') {
+          const subMime =
+            result.subtitleFormat === 'vtt'
+              ? 'text/vtt;charset=utf-8'
+              : 'text/plain;charset=utf-8';
+          const subBlob = new Blob([result.subtitleText], { type: subMime });
+          setTimeout(() => {
+            triggerBlobDownload(subBlob, `${result.baseFileName}.${result.subtitleFormat}`);
+          }, 250);
+        }
+
+        const mins = Math.floor(result.totalDurationSeconds / 60);
+        const secs = Math.round(result.totalDurationSeconds % 60);
+        setDoneMessage(
+          `Saved ${mins}m ${String(secs).padStart(2, '0')}s audio${
+            result.subtitleFormat !== 'none' ? ' + subtitles' : ''
+          }`,
+        );
+        if (scope === 'single') setCachedCount(currentChapter.chunks.length);
+      } else {
+        const lo = Math.max(0, Math.min(fromIdx, toIdx));
+        const transformedChapters = selectedBatchRaw.map((ch) =>
+          applyDisplayRulesToChapter(ch, prefs.pronunciationRules, isMarkdown),
+        );
+        const totalChunks = transformedChapters.reduce((s, ch) => s + ch.chunks.length, 0);
+        setProgress({
+          completed: 0,
+          total: totalChunks,
+          cachedHits: 0,
+          chapterCurrent: 1,
+          chapterTotal: transformedChapters.length,
+          chapterTitle: transformedChapters[0]?.title,
+        });
+
+        const result = await exportChaptersBatch({
+          bookTitle,
+          chapters: transformedChapters,
+          startChapterNumber: lo + 1,
+          mode: batchMode,
+          voiceSpec,
+          kokoroBaseUrl: prefs.kokoroBaseUrl,
+          subtitleFormat,
+          pronunciationRules: audioOnlyRules,
+          ignoreSymbols: prefs.ignoreSymbols,
+          signal: controller.signal,
+          onProgress: setProgress,
+        });
+
+        triggerBlobDownload(result.fileBlob, result.fileName);
+
+        if (result.subtitleText && result.subtitleFileName) {
+          const subMime =
+            captionType === 'vtt'
+              ? 'text/vtt;charset=utf-8'
+              : 'text/plain;charset=utf-8';
+          const subBlob = new Blob([result.subtitleText], { type: subMime });
+          setTimeout(() => {
+            triggerBlobDownload(subBlob, result.subtitleFileName!);
+          }, 250);
+        }
+
+        const mins = Math.floor(result.totalDurationSeconds / 60);
+        const secs = Math.round(result.totalDurationSeconds % 60);
+        setDoneMessage(
+          `Saved ${result.chaptersCount} chapters (${mins}m ${String(secs).padStart(2, '0')}s) as ${
+            batchMode === 'zip' ? 'ZIP' : 'MP3'
+          }`,
+        );
       }
-
-      const mins = Math.floor(result.totalDurationSeconds / 60);
-      const secs = Math.round(result.totalDurationSeconds % 60);
-      setDoneMessage(
-        `Saved ${mins}m ${String(secs).padStart(2, '0')}s audio${
-          result.subtitleFormat !== 'none' ? ' + captions' : ''
-        }`,
-      );
-      setCachedCount(chapter.chunks.length);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         setError('Export cancelled.');
@@ -144,6 +249,15 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
       ? Math.round((progress.completed / progress.total) * 100)
       : 0;
 
+  const ctaLabel =
+    scope === 'batch' && selectedBatchRaw.length > 1
+      ? batchMode === 'zip'
+        ? `Download ${selectedBatchRaw.length} chapters (ZIP)`
+        : `Download ${selectedBatchRaw.length} chapters (MP3)`
+      : includeSubtitles
+        ? 'Download MP3 + Subtitles'
+        : 'Download MP3';
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-2.5 backdrop-blur-xs sm:p-4"
@@ -153,7 +267,7 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
       }}
     >
       <div
-        className="animate-popover-in max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border p-5 sm:rounded-3xl sm:p-6"
+        className="animate-popover-in reader-scroll overscroll-contain max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border p-5 sm:rounded-3xl sm:p-6"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-strong)',
@@ -183,30 +297,202 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
         </div>
 
         <div className="space-y-4 text-sm">
-          {/* Chapter Summary */}
-          <div
-            className="rounded-2xl border p-3.5 text-xs"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            <div className="truncate text-sm font-medium">{chapter.title}</div>
+          {/* Single vs Multiple Chapters Switcher for multi-chapter EPUBs */}
+          {isMultiChapter && (
             <div
-              className="mt-1.5 flex flex-wrap gap-x-2 gap-y-1"
-              style={{ color: 'var(--text-muted)' }}
+              className="grid grid-cols-2 gap-1 rounded-xl p-1"
+              style={{ backgroundColor: 'var(--bg-canvas)' }}
             >
-              <span>Voice: {voiceDisplay}</span>
-              <span>·</span>
-              <span>~{estMinutes} min MP3</span>
-              {fullyCached && (
-                <>
-                  <span>·</span>
-                  <span style={{ color: 'var(--accent)' }}>Ready instantly</span>
-                </>
-              )}
+              {(
+                [
+                  { id: 'single', label: 'This chapter' },
+                  { id: 'batch', label: 'Multiple chapters' },
+                ] as const
+              ).map((tab) => {
+                const active = scope === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    disabled={exporting}
+                    onClick={() => setScope(tab.id)}
+                    className="rounded-lg py-1.5 text-xs font-medium transition disabled:opacity-50"
+                    style={{
+                      backgroundColor: active ? 'var(--bg-surface-hover)' : 'transparent',
+                      color: active ? 'var(--accent)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
-          </div>
+          )}
+
+          {/* Range Picker & Format Mode for Multi-Chapter Export */}
+          {isMultiChapter && scope === 'batch' ? (
+            <div
+              className="space-y-3 rounded-2xl border p-3.5 text-xs"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label
+                    htmlFor="export-from-ch"
+                    className="mb-1 block text-[11px]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    From
+                  </label>
+                  <select
+                    id="export-from-ch"
+                    disabled={exporting}
+                    value={fromIdx}
+                    onChange={(e) => {
+                      const nextFrom = Number(e.target.value);
+                      setFromIdx(nextFrom);
+                      if (toIdx < nextFrom) setToIdx(nextFrom);
+                    }}
+                    className="w-full truncate rounded-xl border px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-ui)',
+                    }}
+                  >
+                    {chapters.map((ch, i) => (
+                      <option key={ch.id} value={i}>
+                        {i + 1}. {ch.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="export-to-ch"
+                    className="mb-1 block text-[11px]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    To
+                  </label>
+                  <select
+                    id="export-to-ch"
+                    disabled={exporting}
+                    value={toIdx}
+                    onChange={(e) => {
+                      const nextTo = Number(e.target.value);
+                      setToIdx(nextTo);
+                      if (fromIdx > nextTo) setFromIdx(nextTo);
+                    }}
+                    className="w-full truncate rounded-xl border px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-ui)',
+                    }}
+                  >
+                    {chapters.map((ch, i) => (
+                      <option key={ch.id} value={i}>
+                        {i + 1}. {ch.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => setBatchMode('combined')}
+                  className="rounded-xl border p-2.5 text-left transition disabled:opacity-50"
+                  style={{
+                    backgroundColor:
+                      batchMode === 'combined' ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                    borderColor:
+                      batchMode === 'combined' ? 'var(--accent)' : 'var(--border-subtle)',
+                  }}
+                >
+                  <div
+                    className="text-xs font-semibold"
+                    style={{
+                      color: batchMode === 'combined' ? 'var(--accent)' : 'var(--text-ui)',
+                    }}
+                  >
+                    One MP3 file
+                  </div>
+                  <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Merged audiobook file
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => setBatchMode('zip')}
+                  className="rounded-xl border p-2.5 text-left transition disabled:opacity-50"
+                  style={{
+                    backgroundColor:
+                      batchMode === 'zip' ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                    borderColor:
+                      batchMode === 'zip' ? 'var(--accent)' : 'var(--border-subtle)',
+                  }}
+                >
+                  <div
+                    className="text-xs font-semibold"
+                    style={{
+                      color: batchMode === 'zip' ? 'var(--accent)' : 'var(--text-ui)',
+                    }}
+                  >
+                    ZIP bundle
+                  </div>
+                  <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    1 MP3 per chapter
+                  </div>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-x-2 gap-y-1" style={{ color: 'var(--text-muted)' }}>
+                <span>
+                  {selectedBatchRaw.length}{' '}
+                  {selectedBatchRaw.length === 1 ? 'chapter' : 'chapters'}
+                </span>
+                <span>·</span>
+                <span>Voice: {voiceDisplay}</span>
+                <span>·</span>
+                <span>~{estMinutes} min audio</span>
+              </div>
+            </div>
+          ) : (
+            /* Single Chapter Summary */
+            <div
+              className="rounded-2xl border p-3.5 text-xs"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="truncate text-sm font-medium">{currentChapter.title}</div>
+              <div
+                className="mt-1.5 flex flex-wrap gap-x-2 gap-y-1"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <span>Voice: {voiceDisplay}</span>
+                <span>·</span>
+                <span>~{estMinutes} min MP3</span>
+                {fullyCached && (
+                  <>
+                    <span>·</span>
+                    <span style={{ color: 'var(--accent)' }}>Ready instantly</span>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Friendly Optional Subtitles Toggle */}
           <div
@@ -296,18 +582,22 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
           {/* Progress */}
           {exporting && progress && (
             <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center justify-between gap-2 text-xs">
                 <span
-                  className="inline-flex items-center gap-1.5"
+                  className="inline-flex min-w-0 items-center gap-1.5 truncate"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   <Loader2
-                    className="h-3.5 w-3.5 animate-spin"
+                    className="h-3.5 w-3.5 shrink-0 animate-spin"
                     style={{ color: 'var(--accent)' }}
                   />
-                  Generating audio…
+                  <span className="truncate">
+                    {progress.chapterTotal && progress.chapterTotal > 1
+                      ? `Chapter ${progress.chapterCurrent} of ${progress.chapterTotal}…`
+                      : 'Generating audio…'}
+                  </span>
                 </span>
-                <span className="font-mono">{pct}%</span>
+                <span className="shrink-0 font-mono">{pct}%</span>
               </div>
               <div
                 className="h-1.5 overflow-hidden rounded-full"
@@ -366,7 +656,7 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
                   }}
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>{includeSubtitles ? 'Download MP3 + Subtitles' : 'Download MP3'}</span>
+                  <span>{ctaLabel}</span>
                 </button>
               </>
             )}

@@ -21,7 +21,10 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3001
+      - DATA_DIR=/app/data
       - KOKORO_BASE_URL=http://kokoro-tts:8880
+    volumes:
+      - kokoro-read-data:/app/data
     depends_on:
       - kokoro-tts
     restart: unless-stopped
@@ -49,3 +52,6 @@ services:
               count: all
               capabilities: [gpu]
     restart: unless-stopped
+
+volumes:
+  kokoro-read-data:

@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import type { ChapterContent, PronunciationRule } from '../../shared/types';
 import { requestTtsChunk } from './api';
 import {
@@ -8,11 +9,24 @@ import {
 import { alignPreparedChunkTimings, prepareChunkForTts } from './pronunciation';
 
 export type SubtitleFormat = 'none' | 'srt' | 'vtt';
+export type BatchExportMode = 'combined' | 'zip';
 
 export interface ExportProgress {
   completed: number;
   total: number;
   cachedHits: number;
+  chapterCurrent?: number;
+  chapterTotal?: number;
+  chapterTitle?: string;
+}
+
+export interface BatchExportResult {
+  fileBlob: Blob;
+  fileName: string;
+  subtitleText: string | null;
+  subtitleFileName: string | null;
+  totalDurationSeconds: number;
+  chaptersCount: number;
 }
 
 export interface ExportResult {
@@ -363,5 +377,220 @@ export async function exportChapterAudio(options: {
     subtitleFormat,
     totalDurationSeconds: cumulativeTime,
     baseFileName: sanitizeFileName(chapter.title),
+  };
+}
+
+function concatByteArrays(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const totalLen = parts.reduce((sum, p) => sum + p.byteLength, 0);
+  const merged = new Uint8Array(new ArrayBuffer(totalLen));
+  let cursor = 0;
+  for (const part of parts) {
+    merged.set(part, cursor);
+    cursor += part.byteLength;
+  }
+  return merged;
+}
+
+/**
+ * Exports a range of chapters either as one continuous combined MP3
+ * (with optional combined subtitles) or as a ZIP bundle containing one
+ * numbered MP3 (+ optional subtitle) per chapter.
+ */
+export async function exportChaptersBatch(options: {
+  bookTitle: string;
+  chapters: ChapterContent[];
+  startChapterNumber: number; // 1-indexed for clean file naming
+  mode: BatchExportMode;
+  voiceSpec: string;
+  kokoroBaseUrl: string;
+  subtitleFormat: SubtitleFormat;
+  pronunciationRules?: PronunciationRule[];
+  ignoreSymbols?: boolean;
+  signal: AbortSignal;
+  onProgress: (progress: ExportProgress) => void;
+}): Promise<BatchExportResult> {
+  const {
+    bookTitle,
+    chapters,
+    startChapterNumber,
+    mode,
+    voiceSpec,
+    kokoroBaseUrl,
+    subtitleFormat,
+    pronunciationRules = [],
+    ignoreSymbols = true,
+    signal,
+    onProgress,
+  } = options;
+
+  const totalChunks = chapters.reduce((sum, ch) => sum + ch.chunks.length, 0);
+  let completedChunks = 0;
+  let cachedHits = 0;
+  let totalDuration = 0;
+
+  const combinedMp3Parts: Uint8Array[] = [];
+  const combinedCues: SubtitleCue[] = [];
+  const zip = mode === 'zip' ? new JSZip() : null;
+  const padDigits = Math.max(2, String(startChapterNumber + chapters.length - 1).length);
+
+  for (let cIdx = 0; cIdx < chapters.length; cIdx++) {
+    const chapter = chapters[cIdx];
+    const chapterNum = startChapterNumber + cIdx;
+    const chapterParts: Uint8Array[] = [];
+    const chapterCues: SubtitleCue[] = [];
+    let chapterTime = 0;
+
+    for (let i = 0; i < chapter.chunks.length; i++) {
+      if (signal.aborted) {
+        throw new DOMException('Export cancelled', 'AbortError');
+      }
+
+      const chunk = chapter.chunks[i];
+      const prepared = prepareChunkForTts(chunk, pronunciationRules, {
+        ignoreSymbols,
+      });
+
+      if (prepared.isSilent) {
+        completedChunks++;
+        onProgress({
+          completed: completedChunks,
+          total: totalChunks,
+          cachedHits,
+          chapterCurrent: cIdx + 1,
+          chapterTotal: chapters.length,
+          chapterTitle: chapter.title,
+        });
+        continue;
+      }
+
+      let audioBytes: ArrayBuffer;
+      let timestamps;
+      let timingSource: 'kokoro' | 'estimated';
+
+      const cached = await getCachedChunkAudio(prepared.ttsText, voiceSpec);
+      if (cached) {
+        cachedHits++;
+        audioBytes = cached.audioBytes;
+        timestamps = cached.timestamps;
+        timingSource = cached.timingSource;
+      } else {
+        const res = await requestTtsChunk(
+          {
+            text: prepared.ttsText,
+            voice: voiceSpec,
+            speed: 1.0,
+            format: 'mp3',
+          },
+          kokoroBaseUrl,
+          signal,
+        );
+        audioBytes = base64ToArrayBuffer(res.audioBase64);
+        timestamps = res.timestamps;
+        timingSource = res.timingSource;
+        void putCachedChunkAudio(prepared.ttsText, voiceSpec, {
+          audioBytes,
+          mimeType: res.mimeType,
+          timestamps,
+          timingSource,
+        });
+      }
+
+      const { frames, durationSeconds } = stripMp3MetadataAndMeasure(audioBytes);
+      if (mode === 'combined') {
+        combinedMp3Parts.push(frames);
+      } else {
+        chapterParts.push(frames);
+      }
+
+      const aligned = alignPreparedChunkTimings(
+        chunk,
+        prepared,
+        timestamps,
+        timingSource,
+        durationSeconds || Math.max(0.5, chunk.tokens.length * 0.32),
+      );
+
+      const chunkDuration =
+        durationSeconds > 0
+          ? durationSeconds
+          : aligned[aligned.length - 1]?.end ?? 0.5;
+
+      if (subtitleFormat !== 'none' && aligned.length > 0) {
+        const WORDS_PER_CUE = 10;
+        const baseOffset = mode === 'combined' ? totalDuration : chapterTime;
+        const targetCues = mode === 'combined' ? combinedCues : chapterCues;
+        for (let w = 0; w < chunk.tokens.length; w += WORDS_PER_CUE) {
+          const sliceTokens = chunk.tokens.slice(w, w + WORDS_PER_CUE);
+          const firstTiming = aligned[w];
+          const lastTiming =
+            aligned[Math.min(aligned.length - 1, w + sliceTokens.length - 1)];
+          const cueStart = baseOffset + (firstTiming?.start ?? 0);
+          const cueEnd = baseOffset + (lastTiming?.end ?? chunkDuration);
+          const cueText = sliceTokens
+            .map((t) => t.text)
+            .join(' ')
+            .trim();
+          if (cueText) {
+            targetCues.push({ start: cueStart, end: cueEnd, text: cueText });
+          }
+        }
+      }
+
+      chapterTime += chunkDuration;
+      totalDuration += chunkDuration;
+      completedChunks++;
+
+      onProgress({
+        completed: completedChunks,
+        total: totalChunks,
+        cachedHits,
+        chapterCurrent: cIdx + 1,
+        chapterTotal: chapters.length,
+        chapterTitle: chapter.title,
+      });
+    }
+
+    if (zip) {
+      const prefix = String(chapterNum).padStart(padDigits, '0');
+      const chFileName = `${prefix}-${sanitizeFileName(chapter.title)}`;
+      zip.file(`${chFileName}.mp3`, concatByteArrays(chapterParts));
+      if (subtitleFormat !== 'none' && chapterCues.length > 0) {
+        zip.file(
+          `${chFileName}.${subtitleFormat}`,
+          buildSubtitles(chapterCues, subtitleFormat),
+        );
+      }
+    }
+  }
+
+  const endChapterNumber = startChapterNumber + chapters.length - 1;
+  const rangeBase = `${sanitizeFileName(bookTitle)}-ch${startChapterNumber}-${endChapterNumber}`;
+
+  if (mode === 'zip' && zip) {
+    const zipBlob = await zip.generateAsync({ type: 'blob' });
+    return {
+      fileBlob: zipBlob,
+      fileName: `${rangeBase}.zip`,
+      subtitleText: null,
+      subtitleFileName: null,
+      totalDurationSeconds: totalDuration,
+      chaptersCount: chapters.length,
+    };
+  }
+
+  const mp3Blob = new Blob([concatByteArrays(combinedMp3Parts)], {
+    type: 'audio/mpeg',
+  });
+  const subtitleText =
+    subtitleFormat === 'none' ? null : buildSubtitles(combinedCues, subtitleFormat);
+
+  return {
+    fileBlob: mp3Blob,
+    fileName: `${rangeBase}.mp3`,
+    subtitleText,
+    subtitleFileName:
+      subtitleFormat === 'none' ? null : `${rangeBase}.${subtitleFormat}`,
+    totalDurationSeconds: totalDuration,
+    chaptersCount: chapters.length,
   };
 }

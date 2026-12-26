@@ -1,7 +1,11 @@
 import { FileText, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SavedDocument, SourceType } from '../../shared/types';
-import { getDocumentProgressPercent, getDocumentTotalWords } from '../lib/progress';
+import {
+  getDocumentChapterCount,
+  getDocumentProgressPercent,
+  getDocumentTotalWords,
+} from '../lib/progress';
 import { Logo } from './Logo';
 
 interface LibraryModalProps {
@@ -188,6 +192,7 @@ export function LibraryModal({
               {filteredDocs.map((doc) => {
                 const words = getDocumentTotalWords(doc);
                 const pct = getDocumentProgressPercent(doc);
+                const chapterCount = getDocumentChapterCount(doc);
                 return (
                   <div
                     key={doc.id}
@@ -215,11 +220,11 @@ export function LibraryModal({
                         <span>{words.toLocaleString()} words</span>
                         <span>·</span>
                         <span>{formatRelativeTime(doc.updatedAt)}</span>
-                        {doc.chapters.length > 1 && (
+                        {chapterCount > 1 && (
                           <>
                             <span>·</span>
                             <span>
-                              Ch {doc.currentChapterIndex + 1}/{doc.chapters.length}
+                              Ch {doc.currentChapterIndex + 1}/{chapterCount}
                             </span>
                           </>
                         )}

@@ -21,12 +21,12 @@ Paste text or Markdown, or drop `.txt`, `.md`, `.epub`, and `.pdf` files to star
 ## Features
 
 - **Quick Paste & Uploads:** Paste plain text or Markdown (`Ctrl+V` anywhere), upload `.txt`, `.md`, `.epub` (with chapter switching and auto-advance), or `.pdf` files, and jump straight into your next read in one click with **Paste new text**.
-- **Distraction-Free Reader:** Clean reading canvas with a live remaining read-time pill, reading progress bar, bottom text fade, smart auto-scroll that pauses when you scroll manually, screen wake lock while playing, a built-in sleep timer (`15m`, `30m`, `45m`, or end of chapter), compact mobile layout with bottom sheets, and `Add to Home screen` full-screen support.
-- **Word-Level Sync:** Splits text into short sentence chunks, prefetches sequentially for smooth CPU and mobile playback, and aligns Kokoro word timestamps back to the original formatted text so numbers, quotes, and hyphenated words stay in sync.
+- **Distraction-Free Reader:** Clean reading canvas with a live remaining read-time pill, reading progress bar, bottom text fade, smart auto-scroll that pauses when you scroll manually, immersive full-screen toggle, bookmarks with quick jump, screen wake lock while playing, a built-in sleep timer (`15m`, `30m`, `45m`, or end of chapter), compact mobile layout with bottom sheets, and `Add to Home screen` full-screen support.
+- **Word-Level Sync:** Splits text into short sentence chunks, prefetches sequentially for smooth CPU and mobile playback, automatically ignores decorative symbols (`===`, `---`, `***`, box borders, and stray symbols) while preserving math and currency, and aligns Kokoro word timestamps back to the original formatted text so numbers, quotes, and hyphenated words stay in sync.
 - **Voices, Blending & Pronunciation Rules:** Loads all voices from Kokoro-FastAPI (minimal English names by default, with optional IDs/grades and other languages in Settings), 1-click voice previews, 2-voice Kokoro blending, custom pronunciation rules with JSON import/export (audio only or screen + audio), and instant speed control (`0.7x` to `2.0x`).
 - **12 Themes & 10 Reading Fonts:** Warm, Black, Sepia, Light, Catppuccin (*Mocha*, *Macchiato*, *Frappé*, *Latte*), Dracula, Nord, and Gruvbox (*Dark*, *Light*), plus 10 reading fonts (*Inter, Lexend, Atkinson Hyperlegible, Source Sans, Literata, Lora, Merriweather, Newsreader, EB Garamond, JetBrains Mono*) with `Compact / Normal / Relaxed` spacing and `Narrow / Comfortable / Wide` page widths.
-- **Audio Cache & MP3 Export:** Saves synthesized audio in a 150 MB `IndexedDB` LRU cache for instant resume and replay, and exports any read as an `.mp3` with optional `.srt` or `.vtt` subtitles.
-- **Local Library & Editor:** Keeps up to 200 recent reads locally with automatic deduplication, overall book progress tracking for multi-chapter EPUBs, a searchable library modal, and a built-in text editor/cleaner.
+- **Audio Cache & Batch MP3 Export:** Saves synthesized audio in a 150 MB `IndexedDB` LRU cache for instant resume and replay, and exports a single chapter or a multi-chapter range as one combined `.mp3` or a `.zip` bundle with optional `.srt` or `.vtt` subtitles.
+- **Cross-Device Sync & Local Library:** Persists your library, reading progress, bookmarks, preferences, and pronunciation rules on the local server (via a Docker volume) so your laptop and phone stay automatically in sync, alongside a searchable library modal and built-in text editor/cleaner.
 - **OS Media Controls:** Works with hardware media keys and Linux MPRIS via the browser `Media Session API`.
 
 ## Prerequisites
@@ -88,8 +88,10 @@ docker compose --profile gpu up -d --no-deps kokoro-tts-gpu kokoro-read
 | `Space` | Play / Pause |
 | `←` / `→` | Previous / Next sentence |
 | `[` / `]` | Decrease / Increase reading speed |
+| `B` | Save bookmark at current position |
+| `F` | Toggle immersive full-screen reading |
 | Click any word | Jump to that word |
-| `Esc` | Close open popover or modal |
+| `Esc` | Close open popover, modal, or immersive mode |
 
 ## Development & Tests
 

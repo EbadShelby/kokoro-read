@@ -336,6 +336,27 @@ export class KokoroAudioEngine {
     await this.startChunk(chunkIdx, clampedWord, gen);
   }
 
+  public seekToWord(globalWordIndex: number): void {
+    if (this.chapter.chunks.length === 0) return;
+    const clampedWord = Math.min(
+      Math.max(0, globalWordIndex),
+      Math.max(0, this.chapter.totalWords - 1),
+    );
+    const chunkIdx = this.findChunkIndexForWord(clampedWord);
+
+    this.generation++;
+    this.prefetchRunId++;
+    this.clearTimersAndRaf();
+    this.stopPlayersOnly();
+    this.currentEntry = null;
+    this.currentChunkIndex = chunkIdx;
+    this.currentWordIndex = clampedWord;
+    this.reportWord(clampedWord, chunkIdx, true);
+    if (this.status === 'playing' || this.status === 'buffering' || this.status === 'ended') {
+      this.setStatus('paused');
+    }
+  }
+
   public async skipChunk(delta: -1 | 1): Promise<void> {
     if (this.chapter.chunks.length === 0) return;
     const nextIdx = Math.min(

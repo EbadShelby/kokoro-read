@@ -41,6 +41,8 @@ interface SettingsModalProps {
   health: KokoroHealthResponse | null;
   checkingHealth: boolean;
   savedDocsCount: number;
+  syncStatus?: 'idle' | 'syncing' | 'synced' | 'offline';
+  onSyncNow?: () => void;
   onChange: (patch: Partial<ReaderPreferences>) => void;
   onRefreshConnection: () => void;
   onClearLibrary: () => void;
@@ -75,6 +77,8 @@ export function SettingsModal({
   health,
   checkingHealth,
   savedDocsCount,
+  syncStatus = 'idle',
+  onSyncNow,
   onChange,
   onRefreshConnection,
   onClearLibrary,
@@ -831,7 +835,7 @@ export function SettingsModal({
             </div>
           </section>
 
-          {/* Storage & Audio Cache */}
+          {/* Storage & Sync */}
           <section
             className="space-y-2.5 border-t pt-4"
             style={{ borderColor: 'var(--border-subtle)' }}
@@ -840,8 +844,49 @@ export function SettingsModal({
               className="text-xs font-semibold uppercase tracking-wider"
               style={{ color: 'var(--text-muted)' }}
             >
-              Local Storage
+              Storage &amp; Sync
             </h3>
+
+            {onSyncNow && (
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Device sync:{' '}
+                  <span
+                    style={{
+                      color:
+                        syncStatus === 'synced'
+                          ? '#4ade80'
+                          : syncStatus === 'offline'
+                            ? '#f59e0b'
+                            : 'var(--text-ui)',
+                    }}
+                  >
+                    {syncStatus === 'syncing'
+                      ? 'Syncing…'
+                      : syncStatus === 'synced'
+                        ? 'Synced with server'
+                        : syncStatus === 'offline'
+                          ? 'Local only'
+                          : 'Ready'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={syncStatus === 'syncing'}
+                  onClick={onSyncNow}
+                  className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-50"
+                  style={{
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-ui)',
+                  }}
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
+                  />
+                  <span>Sync now</span>
+                </button>
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-3">
               <div className="text-xs" style={{ color: 'var(--text-muted)' }}>

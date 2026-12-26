@@ -81,6 +81,15 @@ export interface ChapterContent {
 
 export type SourceType = 'paste' | 'txt' | 'md' | 'epub' | 'pdf';
 
+export interface DocumentBookmark {
+  id: string;
+  chapterIndex: number;
+  chapterTitle: string;
+  wordIndex: number;
+  snippet: string;
+  createdAt: number;
+}
+
 export interface SavedDocument {
   id: string;
   title: string;
@@ -92,6 +101,35 @@ export interface SavedDocument {
   chapters: ChapterContent[];
   currentChapterIndex: number;
   currentWordIndex: number;
+  bookmarks?: DocumentBookmark[];
+  /** Present on lightweight synced summaries before full chapters are fetched */
+  isSummaryOnly?: boolean;
+  totalWordsHint?: number;
+  chapterCountHint?: number;
+  chapterWordCountsHint?: number[];
+}
+
+export interface SyncDocumentSummary {
+  id: string;
+  title: string;
+  sourceType: SourceType;
+  fileName?: string;
+  contentHash?: string;
+  createdAt: number;
+  updatedAt: number;
+  currentChapterIndex: number;
+  currentWordIndex: number;
+  totalWords: number;
+  chapterCount: number;
+  chapterWordCounts: number[];
+  bookmarks: DocumentBookmark[];
+}
+
+export interface SyncStateResponse {
+  preferences: ReaderPreferences | null;
+  preferencesUpdatedAt: number;
+  documents: SyncDocumentSummary[];
+  deletedIds: Record<string, number>;
 }
 
 export type ReaderTheme =

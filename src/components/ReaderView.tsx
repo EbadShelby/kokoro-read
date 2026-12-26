@@ -1,11 +1,14 @@
 import {
   AlertCircle,
   ArrowDown,
+  Bookmark,
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
   Download,
   Loader2,
+  Maximize2,
+  Minimize2,
   Moon,
   Pause,
   Pencil,
@@ -17,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  DocumentBookmark,
   KokoroVoiceInfo,
   ReaderPreferences,
   SavedDocument,
@@ -25,6 +29,7 @@ import { KokoroAudioEngine, type PlaybackStatus } from '../lib/audioEngine';
 import { getFontCssFamily } from '../lib/fonts';
 import { applyDisplayRulesToChapter } from '../lib/pronunciation';
 import { buildVoiceSpec } from '../lib/storage';
+import { BookmarksPopover } from './BookmarksPopover';
 import { EditChapterModal } from './EditChapterModal';
 import { ExportModal } from './ExportModal';
 import { SettingsPopover, type SleepTimerMode } from './SettingsPopover';
@@ -37,6 +42,7 @@ interface ReaderViewProps {
   autoStart?: boolean;
   onUpdatePrefs: (patch: Partial<ReaderPreferences>) => void;
   onProgressChange: (chapterIndex: number, wordIndex: number) => void;
+  onUpdateBookmarks: (bookmarks: DocumentBookmark[]) => void;
   onEditChapter: (chapterIndex: number, title: string, rawText: string) => void;
   onPasteNextChapter: (rawText: string) => void;
   onOpenSettings: () => void;
@@ -60,6 +66,7 @@ export function ReaderView({
   autoStart = false,
   onUpdatePrefs,
   onProgressChange,
+  onUpdateBookmarks,
   onEditChapter,
   onPasteNextChapter,
   onOpenSettings,
@@ -87,9 +94,11 @@ export function ReaderView({
   const [status, setStatus] = useState<PlaybackStatus>('idle');
   const [endedChapterIndex, setEndedChapterIndex] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [activePopover, setActivePopover] = useState<'settings' | 'typography' | null>(
-    null,
-  );
+  const [activePopover, setActivePopover] = useState<
+    'settings' | 'typography' | 'bookmarks' | null
+  >(null);
+  const [immersive, setImmersive] = useState(false);
+  const [quickToast, setQuickToast] = useState<string | null>(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
@@ -112,8 +121,27 @@ export function ReaderView({
   const autoScrollEnabledRef = useRef<boolean>(prefs.autoScroll);
   const isFollowingRef = useRef<boolean>(true);
   const pendingAutoStartRef = useRef<boolean>(autoStart);
+  const pendingJumpWordRef = useRef<number | null>(null);
   const initialResumeConsumedRef = useRef<boolean>(false);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const bookmarks = doc.bookmarks ?? [];
+  const hasBookmarkNearCurrent = useMemo(
+    () =>
+      bookmarks.some(
+        (b) =>
+          b.chapterIndex === chapterIndex &&
+          Math.abs(b.wordIndex - currentWordDisplay) <= 12,
+      ),
+    [bookmarks, chapterIndex, currentWordDisplay],
+  );
+
+  const showToast = useCallback((msg: string) => {
+    setQuickToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setQuickToast(null), 1600);
+  }, []);
 
   autoScrollEnabledRef.current = prefs.autoScroll;
   isFollowingRef.current = isFollowing;
@@ -212,9 +240,12 @@ export function ReaderView({
   // Initialize / recreate AudioEngine when chapter changes
   useEffect(() => {
     const initialWord =
-      !initialResumeConsumedRef.current && chapterIndex === doc.currentChapterIndex
-        ? Math.min(doc.currentWordIndex, Math.max(0, chapter.totalWords - 1))
-        : 0;
+      pendingJumpWordRef.current !== null
+        ? Math.min(Math.max(0, pendingJumpWordRef.current), Math.max(0, chapter.totalWords - 1))
+        : !initialResumeConsumedRef.current && chapterIndex === doc.currentChapterIndex
+          ? Math.min(doc.currentWordIndex, Math.max(0, chapter.totalWords - 1))
+          : 0;
+    pendingJumpWordRef.current = null;
     initialResumeConsumedRef.current = true;
 
     // Collect freshly mounted word spans directly from the DOM (immune to React ref/reuse timing)
@@ -547,6 +578,78 @@ export function ReaderView({
     };
   }, [status]);
 
+  const handleAddBookmark = useCallback(() => {
+    const wordIdx = engineRef.current?.getCurrentWordIndex() ?? currentWordDisplay;
+    const allTokens = chapter.chunks.flatMap((c) => c.tokens);
+    const start = Math.max(0, wordIdx - 3);
+    const end = Math.min(allTokens.length, wordIdx + 10);
+    const snippet = allTokens
+      .slice(start, end)
+      .map((t) => t.text)
+      .join(' ')
+      .trim();
+
+    const id =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `bm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    const nextBookmark: DocumentBookmark = {
+      id,
+      chapterIndex,
+      chapterTitle: chapter.title || doc.title,
+      wordIndex: wordIdx,
+      snippet: snippet || chapter.title || doc.title,
+      createdAt: Date.now(),
+    };
+
+    onUpdateBookmarks([nextBookmark, ...bookmarks]);
+    showToast('Bookmark saved');
+  }, [
+    bookmarks,
+    chapter.chunks,
+    chapter.title,
+    chapterIndex,
+    currentWordDisplay,
+    doc.title,
+    onUpdateBookmarks,
+    showToast,
+  ]);
+
+  const handleDeleteBookmark = useCallback(
+    (id: string) => {
+      onUpdateBookmarks(bookmarks.filter((b) => b.id !== id));
+    },
+    [bookmarks, onUpdateBookmarks],
+  );
+
+  const handleJumpToBookmark = useCallback(
+    (bm: DocumentBookmark) => {
+      setActivePopover(null);
+      setIsFollowing(true);
+
+      if (bm.chapterIndex === chapterIndex) {
+        setCurrentWordDisplay(bm.wordIndex);
+        onProgressChange(chapterIndex, bm.wordIndex);
+        if (status === 'playing' || status === 'buffering') {
+          void engineRef.current?.playFromWord(bm.wordIndex);
+        } else {
+          engineRef.current?.seekToWord(bm.wordIndex);
+          scrollToWord(bm.wordIndex, 'smooth');
+        }
+        return;
+      }
+
+      if (bm.chapterIndex >= 0 && bm.chapterIndex < doc.chapters.length) {
+        pendingJumpWordRef.current = bm.wordIndex;
+        pendingAutoStartRef.current = status === 'playing' || status === 'buffering';
+        setChapterIndex(bm.chapterIndex);
+        onProgressChange(bm.chapterIndex, bm.wordIndex);
+      }
+    },
+    [chapterIndex, doc.chapters.length, onProgressChange, scrollToWord, status],
+  );
+
   // Desktop keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -575,14 +678,22 @@ export function ReaderView({
       } else if (e.key === ']') {
         e.preventDefault();
         onUpdatePrefs({ speed: Math.min(2.0, Number((prefs.speed + 0.1).toFixed(2))) });
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        setActivePopover(null);
+        setImmersive((prev) => !prev);
+      } else if (e.key === 'b' || e.key === 'B') {
+        e.preventDefault();
+        handleAddBookmark();
       } else if (e.key === 'Escape') {
         if (activePopover) setActivePopover(null);
+        else if (immersive) setImmersive(false);
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activePopover, onUpdatePrefs, prefs.speed]);
+  }, [activePopover, handleAddBookmark, immersive, onUpdatePrefs, prefs.speed]);
 
   const remainingWords =
     status === 'ended' ? 0 : Math.max(0, chapter.totalWords - currentWordDisplay);
@@ -653,7 +764,22 @@ export function ReaderView({
         if (activePopover) setActivePopover(null);
       }}
     >
-      {/* Top Bar (responsive: single row on desktop, clean 2-row with chapter bar on mobile) */}
+      {/* Hairline top progress bar in Immersive Mode */}
+      {immersive && (
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-30 h-[2px] bg-transparent">
+          <div
+            className="h-full transition-[width] duration-300 ease-out"
+            style={{
+              width: `${progressPct}%`,
+              backgroundColor: 'var(--accent)',
+              opacity: progressPct > 0 ? 0.75 : 0,
+            }}
+          />
+        </div>
+      )}
+
+      {/* Top Bar (hidden cleanly in Immersive Mode) */}
+      {!immersive && (
       <header
         className="relative z-20 shrink-0 border-b px-4 py-3 sm:px-8 sm:py-3.5"
         style={{
@@ -748,6 +874,47 @@ export function ReaderView({
           <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
             <button
               type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActivePopover((p) => (p === 'bookmarks' ? null : 'bookmarks'));
+              }}
+              className="relative flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+              style={{
+                color:
+                  activePopover === 'bookmarks' || hasBookmarkNearCurrent
+                    ? 'var(--accent)'
+                    : 'var(--text-muted)',
+              }}
+              aria-label="Bookmarks"
+              title="Bookmarks (B to save)"
+            >
+              <Bookmark
+                className={`h-4 w-4 ${hasBookmarkNearCurrent ? 'fill-current' : ''}`}
+              />
+              {bookmarks.length > 0 && (
+                <span
+                  className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActivePopover(null);
+                setImmersive(true);
+              }}
+              className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label="Immersive full-screen reading"
+              title="Hide controls (F)"
+            >
+              <Maximize2 className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setActivePopover(null);
                 engineRef.current?.pause();
@@ -770,7 +937,7 @@ export function ReaderView({
               className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
               style={{ color: 'var(--text-muted)' }}
               aria-label="Export audio"
-              title="Export MP3 / Subtitles"
+              title="Download audio"
             >
               <Download className="h-4 w-4" />
             </button>
@@ -848,6 +1015,23 @@ export function ReaderView({
           />
         </div>
       </header>
+      )}
+
+      {/* Subtle quick toast (e.g. "Bookmark saved") */}
+      {quickToast && (
+        <div className="pointer-events-none fixed inset-x-0 top-16 z-50 flex justify-center">
+          <div
+            className="animate-popover-in rounded-full border px-3.5 py-1.5 text-xs font-medium shadow-lg"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--accent)',
+              color: 'var(--accent)',
+            }}
+          >
+            {quickToast}
+          </div>
+        </div>
+      )}
 
       {/* Error Toast if Kokoro isn't reachable */}
       {errorMsg && (
@@ -883,7 +1067,17 @@ export function ReaderView({
       <main
         ref={scrollContainerRef}
         data-highlight-mode={prefs.highlightMode}
-        className="reader-scroll relative flex-1 overflow-x-hidden overflow-y-auto px-5 pb-36 pt-7 sm:px-10 sm:pb-40 sm:pt-10"
+        onClick={(e) => {
+          if (!immersive) return;
+          const target = e.target as HTMLElement | null;
+          // Tap empty margins or space between paragraphs to reveal controls without conflicting with word clicks
+          if (target && !target.closest('.reader-word, button, textarea, a')) {
+            setImmersive(false);
+          }
+        }}
+        className={`reader-scroll relative flex-1 overflow-x-hidden overflow-y-auto px-5 sm:px-10 ${
+          immersive ? 'pb-24 pt-8 sm:pt-12' : 'pb-36 pt-7 sm:pb-40 sm:pt-10'
+        }`}
         style={{ fontFamily: getFontCssFamily(prefs.fontFamily) }}
       >
         <article
@@ -1038,7 +1232,11 @@ export function ReaderView({
 
       {/* Floating "Follow reading" pill when user scrolls manually during playback */}
       {!isFollowing && (isPlaying || isBuffering) && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-30 flex justify-center">
+        <div
+          className={`pointer-events-none fixed inset-x-0 z-30 flex justify-center ${
+            immersive ? 'bottom-6' : 'bottom-24'
+          }`}
+        >
           <button
             type="button"
             onClick={handleResumeFollow}
@@ -1055,14 +1253,60 @@ export function ReaderView({
         </div>
       )}
 
+      {/* Subtle corner controls in Immersive Mode (Play/Pause + Exit) */}
+      {immersive && (
+        <div
+          className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-30 flex items-center gap-1 rounded-full border p-1 opacity-75 shadow-lg backdrop-blur-xs transition hover:opacity-100"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-strong)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => void engineRef.current?.togglePlay()}
+            className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              color: isPlaying || isBuffering ? 'var(--accent)' : 'var(--text-ui)',
+            }}
+            aria-label={isPlaying ? 'Pause reading' : 'Start reading'}
+            title="Play / Pause (Space)"
+          >
+            {isBuffering ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : isPlaying ? (
+              <Pause className="h-4 w-4 fill-current" />
+            ) : (
+              <Play className="ml-0.5 h-4 w-4 fill-current" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setImmersive(false)}
+            className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              color: 'var(--text-muted)',
+            }}
+            aria-label="Show reading controls"
+            title="Show controls (F or Esc)"
+          >
+            <Minimize2 className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {/* Bottom Vignette Fade Mask (recreates soft text dissolve from screenshot) */}
-      <div
-        className="pointer-events-none fixed inset-x-0 bottom-[76px] z-10 h-24"
-        style={{
-          background:
-            'linear-gradient(to bottom, transparent 0%, var(--bg-canvas) 92%)',
-        }}
-      />
+      {!immersive && (
+        <div
+          className="pointer-events-none fixed inset-x-0 bottom-[76px] z-10 h-24"
+          style={{
+            background:
+              'linear-gradient(to bottom, transparent 0%, var(--bg-canvas) 92%)',
+          }}
+        />
+      )}
 
       {/* Mobile Backdrop for Bottom Sheets */}
       {activePopover && (
@@ -1102,6 +1346,21 @@ export function ReaderView({
         </div>
       )}
 
+      {activePopover === 'bookmarks' && (
+        <div className="fixed inset-x-0 bottom-0 z-50 sm:inset-x-auto sm:bottom-auto sm:right-8 sm:top-16 sm:z-40">
+          <BookmarksPopover
+            bookmarks={bookmarks}
+            isMultiChapter={doc.chapters.length > 1}
+            currentChapterIndex={chapterIndex}
+            currentWordIndex={currentWordDisplay}
+            onAddBookmark={handleAddBookmark}
+            onJumpToBookmark={handleJumpToBookmark}
+            onDeleteBookmark={handleDeleteBookmark}
+            onClose={() => setActivePopover(null)}
+          />
+        </div>
+      )}
+
       {editModalOpen && (
         <EditChapterModal
           initialTitle={doc.chapters.length > 1 ? rawChapter.title : doc.title}
@@ -1117,7 +1376,10 @@ export function ReaderView({
 
       {exportModalOpen && (
         <ExportModal
-          chapter={chapter}
+          bookTitle={doc.title}
+          chapters={doc.chapters}
+          currentChapterIndex={chapterIndex}
+          isMarkdown={doc.sourceType === 'md'}
           prefs={prefs}
           voices={voices}
           onClose={() => setExportModalOpen(false)}
@@ -1125,6 +1387,7 @@ export function ReaderView({
       )}
 
       {/* Bottom 3-Button Google Reading Mode Dock */}
+      {!immersive && (
       <footer
         className="z-20 shrink-0 px-4 pb-[max(1.1rem,env(safe-area-inset-bottom))] pt-2 sm:px-6 sm:pb-5"
         style={{ backgroundColor: 'var(--bg-canvas)' }}
@@ -1220,6 +1483,7 @@ export function ReaderView({
           </div>
         </div>
       </footer>
+      )}
     </div>
   );
 }

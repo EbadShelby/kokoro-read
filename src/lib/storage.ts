@@ -1,7 +1,13 @@
-import type { ReaderPreferences, SavedDocument } from '../../shared/types';
+import type {
+  DocumentBookmark,
+  ReaderPreferences,
+  SavedDocument,
+} from '../../shared/types';
 
 const PREFS_KEY = 'kokoro-read:preferences:v1';
+const PREFS_UPDATED_KEY = 'kokoro-read:preferences-updated-at:v1';
 const PROGRESS_KEY = 'kokoro-read:progress:v1';
+const BOOKMARKS_KEY = 'kokoro-read:bookmarks:v1';
 const DB_NAME = 'kokoro-read-db';
 const DB_VERSION = 1;
 const DOC_STORE = 'documents';
@@ -14,6 +20,7 @@ interface SavedProgressEntry {
 }
 
 type ProgressMap = Record<string, SavedProgressEntry>;
+type BookmarksMap = Record<string, { bookmarks: DocumentBookmark[]; updatedAt: number }>;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -78,11 +85,67 @@ export function loadPreferences(): ReaderPreferences {
   }
 }
 
-export function savePreferences(prefs: ReaderPreferences): void {
+export function loadPreferencesUpdatedAt(): number {
+  try {
+    const raw = localStorage.getItem(PREFS_UPDATED_KEY);
+    if (!raw) {
+      // Existing pre-sync local preferences get a small non-zero timestamp so first sync uploads them
+      return localStorage.getItem(PREFS_KEY) ? 1 : 0;
+    }
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function savePreferences(
+  prefs: ReaderPreferences,
+  updatedAt = Date.now(),
+): number {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    localStorage.setItem(PREFS_UPDATED_KEY, String(updatedAt));
   } catch {
     // Ignore storage quota / private-mode write errors
+  }
+  return updatedAt;
+}
+
+function loadBookmarksMap(): BookmarksMap {
+  try {
+    const raw = localStorage.getItem(BOOKMARKS_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as BookmarksMap;
+  } catch {
+    return {};
+  }
+}
+
+function writeBookmarksMap(map: BookmarksMap): void {
+  try {
+    localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function saveDocumentBookmarks(
+  docId: string,
+  bookmarks: DocumentBookmark[],
+  updatedAt = Date.now(),
+): number {
+  const map = loadBookmarksMap();
+  map[docId] = { bookmarks, updatedAt };
+  writeBookmarksMap(map);
+  return updatedAt;
+}
+
+export function removeDocumentBookmarks(docId: string): void {
+  const map = loadBookmarksMap();
+  if (docId in map) {
+    delete map[docId];
+    writeBookmarksMap(map);
   }
 }
 
@@ -112,14 +175,16 @@ export function saveDocumentProgress(
   docId: string,
   chapterIndex: number,
   wordIndex: number,
-): void {
+  updatedAt = Date.now(),
+): number {
   const map = loadProgressMap();
   map[docId] = {
     chapterIndex,
     wordIndex,
-    updatedAt: Date.now(),
+    updatedAt,
   };
   writeProgressMap(map);
+  return updatedAt;
 }
 
 export function removeDocumentProgress(docId: string): void {
@@ -169,6 +234,7 @@ export async function listSavedDocuments(): Promise<SavedDocument[]> {
   try {
     const db = await openDb();
     const progressMap = loadProgressMap();
+    const bookmarksMap = loadBookmarksMap();
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(DOC_STORE, 'readonly');
       const store = tx.objectStore(DOC_STORE);
@@ -177,15 +243,24 @@ export async function listSavedDocuments(): Promise<SavedDocument[]> {
         const rawDocs = (req.result as SavedDocument[]) || [];
         const merged = rawDocs.map((doc) => {
           const p = progressMap[doc.id];
-          if (p && p.updatedAt >= doc.updatedAt) {
-            return {
-              ...doc,
+          const b = bookmarksMap[doc.id];
+          let next = doc;
+          if (p && p.updatedAt >= next.updatedAt) {
+            next = {
+              ...next,
               currentChapterIndex: p.chapterIndex,
               currentWordIndex: p.wordIndex,
               updatedAt: p.updatedAt,
             };
           }
-          return doc;
+          if (b && b.updatedAt >= (doc.updatedAt || 0)) {
+            next = {
+              ...next,
+              bookmarks: b.bookmarks,
+              updatedAt: Math.max(next.updatedAt, b.updatedAt),
+            };
+          }
+          return next;
         });
         merged.sort((a, b) => b.updatedAt - a.updatedAt);
         resolve(merged);
@@ -201,7 +276,9 @@ export async function upsertSavedDocument(doc: SavedDocument): Promise<void> {
   try {
     const db = await openDb();
     const contentHash = doc.contentHash || computeDocumentHash(doc);
-    const now = Date.now();
+    const ts = doc.updatedAt || Date.now();
+    const cleanDoc: SavedDocument = { ...doc, contentHash, updatedAt: ts };
+    delete cleanDoc.isSummaryOnly;
 
     // Single pass to find duplicate hashes and oldest entries to trim
     const existingMeta = await new Promise<
@@ -251,13 +328,17 @@ export async function upsertSavedDocument(doc: SavedDocument): Promise<void> {
       for (const delId of toDelete) {
         store.delete(delId);
         removeDocumentProgress(delId);
+        removeDocumentBookmarks(delId);
       }
-      store.put({ ...doc, contentHash, updatedAt: now });
+      store.put(cleanDoc);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
 
-    saveDocumentProgress(doc.id, doc.currentChapterIndex, doc.currentWordIndex);
+    saveDocumentProgress(doc.id, doc.currentChapterIndex, doc.currentWordIndex, ts);
+    if (Array.isArray(doc.bookmarks)) {
+      saveDocumentBookmarks(doc.id, doc.bookmarks, ts);
+    }
   } catch {
     // Ignore IndexedDB unavailability
   }
@@ -265,6 +346,7 @@ export async function upsertSavedDocument(doc: SavedDocument): Promise<void> {
 
 export async function deleteSavedDocument(id: string): Promise<void> {
   removeDocumentProgress(id);
+  removeDocumentBookmarks(id);
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -280,6 +362,7 @@ export async function deleteSavedDocument(id: string): Promise<void> {
 
 export async function clearAllSavedDocuments(): Promise<void> {
   writeProgressMap({});
+  writeBookmarksMap({});
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
