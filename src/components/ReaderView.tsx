@@ -851,13 +851,13 @@ export function ReaderView({
       <main
         ref={scrollContainerRef}
         data-highlight-mode={prefs.highlightMode}
-        className="reader-scroll relative flex-1 overflow-y-auto px-5 pb-36 pt-7 sm:px-10 sm:pb-40 sm:pt-10"
+        className="reader-scroll relative flex-1 overflow-x-hidden overflow-y-auto px-5 pb-36 pt-7 sm:px-10 sm:pb-40 sm:pt-10"
         style={{ fontFamily: getFontCssFamily(prefs.fontFamily) }}
       >
         <article
           key={`${doc.id}-${chapterIndex}-${chapter.totalWords}-${chapter.rawText.length}`}
           ref={articleRef}
-          className="mx-auto space-y-6"
+          className="mx-auto space-y-6 break-words"
           style={{
             maxWidth: `${prefs.maxWidth}px`,
             fontSize: `${prefs.fontSize}px`,
@@ -944,15 +944,17 @@ export function ReaderView({
               <button
                 type="button"
                 onClick={() => switchChapter(chapterIndex + 1, true)}
-                className="inline-flex items-center gap-2 rounded-full border px-5 py-2.5 text-sm font-medium transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                className="inline-flex max-w-full items-center gap-2 rounded-full border px-5 py-2.5 text-sm font-medium transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
                 style={{
                   borderColor: 'var(--border-strong)',
                   backgroundColor: 'var(--bg-surface)',
                   color: 'var(--text-ui)',
                 }}
               >
-                <span>Next chapter: {doc.chapters[chapterIndex + 1].title}</span>
-                <ChevronRight className="h-4 w-4" />
+                <span className="truncate">
+                  Next chapter: {doc.chapters[chapterIndex + 1].title}
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0" />
               </button>
             ) : (
               <div className="flex flex-col items-center gap-2.5">

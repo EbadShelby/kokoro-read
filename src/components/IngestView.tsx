@@ -136,7 +136,7 @@ export function IngestView({
 
   return (
     <div
-      className="reader-scroll relative flex h-full flex-col overflow-y-auto"
+      className="reader-scroll relative flex h-full flex-col overflow-x-hidden overflow-y-auto"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-ui)' }}
       onDragEnter={(e) => {
         e.preventDefault();
@@ -429,7 +429,7 @@ export function IngestView({
               Continue Reading
             </h2>
 
-            <div className="grid gap-2.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {visibleRecentDocs.map((doc) => {
                 const words = getDocumentTotalWords(doc);
                 const pct = getDocumentProgressPercent(doc);
@@ -437,17 +437,17 @@ export function IngestView({
                   <div
                     key={doc.id}
                     onClick={() => onOpenDocument(doc, false, false)}
-                    className="group relative flex cursor-pointer flex-col justify-between rounded-2xl border p-3.5 transition hover:border-[var(--accent)]"
+                    className="group relative flex min-w-0 cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border p-3.5 transition hover:border-[var(--accent)]"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor: 'var(--border-subtle)',
                     }}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
+                    <div className="flex min-w-0 items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
                         <div className="truncate text-sm font-medium">{doc.title}</div>
                         <div
-                          className="mt-1 flex items-center gap-2 text-[11px]"
+                          className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           <span className="inline-flex items-center gap-1 uppercase">
@@ -475,7 +475,7 @@ export function IngestView({
                           e.stopPropagation();
                           onDeleteDocument(doc.id);
                         }}
-                        className="rounded-lg p-1.5 opacity-65 transition hover:bg-red-500/15 hover:text-red-400 sm:opacity-0 sm:group-hover:opacity-100"
+                        className="shrink-0 rounded-lg p-1.5 opacity-65 transition hover:bg-red-500/15 hover:text-red-400 sm:opacity-0 sm:group-hover:opacity-100"
                         style={{ color: 'var(--text-muted)' }}
                         aria-label={`Delete ${doc.title}`}
                         title="Remove from recent reads"
