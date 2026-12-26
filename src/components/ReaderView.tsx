@@ -26,6 +26,7 @@ import type {
   SavedDocument,
 } from '../../shared/types';
 import { KokoroAudioEngine, type PlaybackStatus } from '../lib/audioEngine';
+import { rebalanceChapterOrphans } from '../lib/chunker';
 import { getFontCssFamily } from '../lib/fonts';
 import { applyDisplayRulesToChapter } from '../lib/pronunciation';
 import { buildVoiceSpec } from '../lib/storage';
@@ -76,15 +77,14 @@ export function ReaderView({
     Math.min(Math.max(0, doc.currentChapterIndex), Math.max(0, doc.chapters.length - 1)),
   );
   const rawChapter = doc.chapters[chapterIndex] ?? doc.chapters[0];
-  const chapter = useMemo(
-    () =>
-      applyDisplayRulesToChapter(
-        rawChapter,
-        prefs.pronunciationRules,
-        doc.sourceType === 'md',
-      ),
-    [doc.sourceType, prefs.pronunciationRules, rawChapter],
-  );
+  const chapter = useMemo(() => {
+    const withDisplayRules = applyDisplayRulesToChapter(
+      rawChapter,
+      prefs.pronunciationRules,
+      doc.sourceType === 'md',
+    );
+    return rebalanceChapterOrphans(withDisplayRules);
+  }, [doc.sourceType, prefs.pronunciationRules, rawChapter]);
   // Display rules are already reflected in `chapter`; only audio-only rules run at TTS time
   const audioOnlyRules = useMemo(
     () => (prefs.pronunciationRules ?? []).filter((r) => !r.replaceDisplay),

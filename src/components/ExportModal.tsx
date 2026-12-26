@@ -6,6 +6,7 @@ import type {
   ReaderPreferences,
 } from '../../shared/types';
 import { hasCachedChunkAudio } from '../lib/audioCache';
+import { rebalanceChapterOrphans } from '../lib/chunker';
 import {
   exportChapterAudio,
   exportChaptersBatch,
@@ -61,7 +62,9 @@ export function ExportModal({
 
   const currentChapter = useMemo(() => {
     const raw = chapters[currentChapterIndex] ?? chapters[0];
-    return applyDisplayRulesToChapter(raw, prefs.pronunciationRules, isMarkdown);
+    return rebalanceChapterOrphans(
+      applyDisplayRulesToChapter(raw, prefs.pronunciationRules, isMarkdown),
+    );
   }, [chapters, currentChapterIndex, isMarkdown, prefs.pronunciationRules]);
 
   const selectedBatchRaw = useMemo(() => {
@@ -143,11 +146,15 @@ export function ExportModal({
     try {
       if (scope === 'single' || selectedBatchRaw.length <= 1) {
         const targetRaw =
-          scope === 'single' ? currentChapter : applyDisplayRulesToChapter(
-            selectedBatchRaw[0],
-            prefs.pronunciationRules,
-            isMarkdown,
-          );
+          scope === 'single'
+            ? currentChapter
+            : rebalanceChapterOrphans(
+                applyDisplayRulesToChapter(
+                  selectedBatchRaw[0],
+                  prefs.pronunciationRules,
+                  isMarkdown,
+                ),
+              );
         setProgress({ completed: 0, total: targetRaw.chunks.length, cachedHits: 0 });
 
         const result = await exportChapterAudio({
@@ -185,7 +192,9 @@ export function ExportModal({
       } else {
         const lo = Math.max(0, Math.min(fromIdx, toIdx));
         const transformedChapters = selectedBatchRaw.map((ch) =>
-          applyDisplayRulesToChapter(ch, prefs.pronunciationRules, isMarkdown),
+          rebalanceChapterOrphans(
+            applyDisplayRulesToChapter(ch, prefs.pronunciationRules, isMarkdown),
+          ),
         );
         const totalChunks = transformedChapters.reduce((s, ch) => s + ch.chunks.length, 0);
         setProgress({

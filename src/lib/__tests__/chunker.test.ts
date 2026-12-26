@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { rebalanceChapterOrphans } from '../chunker';
 import { createDocumentFromPaste, isEpubBoilerplateChapter } from '../parseDocument';
 import { getDocumentProgressPercent, getDocumentTotalWords } from '../progress';
 
@@ -89,5 +90,59 @@ describe('parseDocument & chunker', () => {
     expect(ch.chunks[1].ttsText).toBe('A silent city waited.');
     expect(ch.chunks[1].tokens[1].italic).toBe(true);
     expect(ch.chunks[2].tokens[0].bold).toBe(true);
+  });
+
+  it('splits overlong sentences on balanced commas and never strands a 1-word orphan like "began."', () => {
+    const longSentence =
+      'The U was the currency that was used in this world and it stood for Union, which was the current association overlooking humanity, besides the central government that was an alliance between the biggest nations from before the second cataclysm began.';
+    const doc = createDocumentFromPaste(longSentence);
+    const chunks = doc.chapters[0].chunks;
+
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0].ttsText.endsWith('overlooking humanity,')).toBe(true);
+    expect(chunks[1].ttsText.startsWith('besides the central government')).toBe(true);
+    expect(chunks[1].ttsText.endsWith('second cataclysm began.')).toBe(true);
+    expect(chunks[1].tokens.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('repairs orphan chunks inside already-saved chapters without shifting word indices', () => {
+    const longSentence =
+      'The U was the currency that was used in this world and it stood for Union, which was the current association overlooking humanity, besides the central government that was an alliance between the biggest nations from before the second cataclysm began.';
+    const fresh = createDocumentFromPaste(longSentence).chapters[0];
+    const allTokens = fresh.chunks.flatMap((c) => c.tokens);
+
+    // Simulate legacy saved chapter where only "began." was split off into chunk 1
+    const legacyChapter = {
+      ...fresh,
+      blocks: [{ index: 0, kind: 'paragraph' as const, chunkIds: [0, 1] }],
+      chunks: [
+        {
+          id: 0,
+          blockIndex: 0,
+          ttsText: allTokens.slice(0, -1).map((t) => t.text).join(' '),
+          tokens: allTokens.slice(0, -1),
+          startWordIndex: 0,
+          endWordIndex: allTokens.length - 2,
+          pauseAfterMs: 0,
+        },
+        {
+          id: 1,
+          blockIndex: 0,
+          ttsText: allTokens[allTokens.length - 1].text,
+          tokens: [allTokens[allTokens.length - 1]],
+          startWordIndex: allTokens.length - 1,
+          endWordIndex: allTokens.length - 1,
+          pauseAfterMs: 340,
+        },
+      ],
+    };
+
+    const repaired = rebalanceChapterOrphans(legacyChapter);
+    expect(repaired.chunks).toHaveLength(2);
+    expect(repaired.chunks[0].ttsText.endsWith('overlooking humanity,')).toBe(true);
+    expect(repaired.chunks[1].ttsText.endsWith('second cataclysm began.')).toBe(true);
+
+    const indices = repaired.chunks.flatMap((c) => c.tokens.map((t) => t.globalIndex));
+    expect(indices).toEqual(Array.from({ length: allTokens.length }, (_, i) => i));
   });
 });

@@ -53,6 +53,29 @@ const ABBREVIATIONS = new Set([
 
 const TARGET_CHUNK_CHARS = 150;
 const MAX_CHUNK_CHARS = 240;
+const SOFT_MAX_SENTENCE_CHARS = 275;
+const MIN_SPLIT_TAIL_CHARS = 45;
+const MIN_SPLIT_TAIL_WORDS = 5;
+
+const NATURAL_CONJUNCTION_BREAKS = new Set([
+  'and',
+  'but',
+  'or',
+  'which',
+  'that',
+  'while',
+  'when',
+  'where',
+  'because',
+  'before',
+  'after',
+  'since',
+  'until',
+  'though',
+  'although',
+  'whereas',
+  'besides',
+]);
 
 interface InternalWord {
   text: string;
@@ -166,28 +189,82 @@ function splitOverlongSentence(sentence: InternalWord[]): InternalWord[][] {
   if (measureWords(sentence) <= MAX_CHUNK_CHARS) return [sentence];
 
   const parts: InternalWord[][] = [];
-  let current: InternalWord[] = [];
-  let currentLen = 0;
+  let remaining = sentence;
 
-  for (let i = 0; i < sentence.length; i++) {
-    const word = sentence[i];
-    current.push(word);
-    currentLen += word.text.length + 1;
+  while (measureWords(remaining) > MAX_CHUNK_CHARS) {
+    const remLen = measureWords(remaining);
+    const desiredParts = Math.max(2, Math.ceil(remLen / MAX_CHUNK_CHARS));
+    const idealLen = Math.min(190, Math.max(90, Math.round(remLen / desiredParts)));
 
-    const hasClauseBreak = /[,;:—–]$/.test(word.text.replace(/["'”’)\]]+$/g, ''));
-    const shouldBreak =
-      (currentLen >= TARGET_CHUNK_CHARS && hasClauseBreak) ||
-      currentLen >= MAX_CHUNK_CHARS;
-
-    if (shouldBreak && i < sentence.length - 1) {
-      parts.push(current);
-      current = [];
-      currentLen = 0;
+    // Precompute prefix lengths for O(n) balanced split evaluation
+    const prefixLen = new Array<number>(remaining.length);
+    let acc = 0;
+    for (let i = 0; i < remaining.length; i++) {
+      acc += remaining[i].text.length + (remaining[i].trailingSpace ? 1 : 0);
+      prefixLen[i] = acc;
     }
+
+    let bestClauseIdx = -1;
+    let bestClauseDist = Infinity;
+    let bestConjIdx = -1;
+    let bestConjDist = Infinity;
+    let bestFallbackIdx = -1;
+    let bestFallbackDist = Infinity;
+
+    for (let i = 0; i < remaining.length - 1; i++) {
+      const leftLen = prefixLen[i];
+      const rightLen = remLen - leftLen;
+      const rightWords = remaining.length - 1 - i;
+
+      if (leftLen > MAX_CHUNK_CHARS) break;
+      // Never strand a tiny 1-4 word orphan tail like "began." at the end of a sentence
+      if (rightWords < MIN_SPLIT_TAIL_WORDS || rightLen < MIN_SPLIT_TAIL_CHARS) {
+        continue;
+      }
+
+      const dist = Math.abs(leftLen - idealLen);
+      const cleanWord = remaining[i].text.replace(/["'”’)\]]+$/g, '');
+      const hasClauseBreak = /[,;:—–]$/.test(cleanWord);
+
+      if (leftLen >= 65 && hasClauseBreak && dist < bestClauseDist) {
+        bestClauseDist = dist;
+        bestClauseIdx = i;
+      }
+
+      const nextClean = remaining[i + 1].text
+        .replace(/^["'“‘(\[]+/g, '')
+        .toLowerCase();
+      if (leftLen >= 75 && NATURAL_CONJUNCTION_BREAKS.has(nextClean) && dist < bestConjDist) {
+        bestConjDist = dist;
+        bestConjIdx = i;
+      }
+
+      if (leftLen >= 75 && dist < bestFallbackDist) {
+        bestFallbackDist = dist;
+        bestFallbackIdx = i;
+      }
+    }
+
+    let splitIdx = -1;
+    if (bestClauseIdx !== -1) {
+      splitIdx = bestClauseIdx;
+    } else if (bestConjIdx !== -1) {
+      splitIdx = bestConjIdx;
+    } else if (remLen > SOFT_MAX_SENTENCE_CHARS && bestFallbackIdx !== -1) {
+      splitIdx = bestFallbackIdx;
+    }
+
+    if (splitIdx === -1) {
+      // Better to keep a ~240-275 char sentence intact than chop off an awkward orphan word
+      break;
+    }
+
+    parts.push(remaining.slice(0, splitIdx + 1));
+    remaining = remaining.slice(splitIdx + 1);
   }
 
-  if (current.length > 0) {
-    parts.push(current);
+  if (remaining.length > 0) {
+    parts.push(remaining);
   }
   return parts;
 }
@@ -301,5 +378,112 @@ export function buildChapterFromBlocks(
     blocks,
     chunks,
     totalWords: globalWordIndex,
+  };
+}
+
+/**
+ * Automatically repairs already-saved chapters that contain awkward mid-sentence
+ * orphan chunks (e.g. a 1-4 word tail like "began." split off by older chunking)
+ * while preserving every word's globalIndex, styling, and untouched blocks' audio cache.
+ */
+export function rebalanceChapterOrphans(chapter: ChapterContent): ChapterContent {
+  const chunkById = new Map<number, TextChunk>();
+  for (const c of chapter.chunks) chunkById.set(c.id, c);
+
+  let needsFix = false;
+  for (const block of chapter.blocks) {
+    if (block.chunkIds.length < 2) continue;
+    for (let i = 0; i < block.chunkIds.length - 1; i++) {
+      const a = chunkById.get(block.chunkIds[i]);
+      const b = chunkById.get(block.chunkIds[i + 1]);
+      if (!a || !b || a.tokens.length === 0 || b.tokens.length === 0) continue;
+      const lastWordA = a.tokens[a.tokens.length - 1].text;
+      if (
+        !isSentenceEnd(lastWordA) &&
+        (b.tokens.length < MIN_SPLIT_TAIL_WORDS || b.ttsText.length < MIN_SPLIT_TAIL_CHARS)
+      ) {
+        needsFix = true;
+        break;
+      }
+    }
+    if (needsFix) break;
+  }
+
+  if (!needsFix) return chapter;
+
+  const nextBlocks: DocumentBlock[] = [];
+  const nextChunks: TextChunk[] = [];
+
+  for (const block of chapter.blocks) {
+    const oldBlockChunks = block.chunkIds
+      .map((cid) => chunkById.get(cid))
+      .filter((c): c is TextChunk => Boolean(c));
+
+    let blockHasOrphan = false;
+    for (let i = 0; i < oldBlockChunks.length - 1; i++) {
+      const a = oldBlockChunks[i];
+      const b = oldBlockChunks[i + 1];
+      const lastWordA = a.tokens[a.tokens.length - 1]?.text ?? '';
+      if (
+        !isSentenceEnd(lastWordA) &&
+        (b.tokens.length < MIN_SPLIT_TAIL_WORDS || b.ttsText.length < MIN_SPLIT_TAIL_CHARS)
+      ) {
+        blockHasOrphan = true;
+        break;
+      }
+    }
+
+    const newChunkIds: number[] = [];
+
+    if (!blockHasOrphan) {
+      // Preserve normal blocks untouched so their cached audio stays 100% warm
+      for (const oldChunk of oldBlockChunks) {
+        const chunkId = nextChunks.length;
+        nextChunks.push({ ...oldChunk, id: chunkId, blockIndex: block.index });
+        newChunkIds.push(chunkId);
+      }
+    } else {
+      const isHeading = block.kind.startsWith('heading');
+      const allTokens = oldBlockChunks.flatMap((c) => c.tokens);
+      const internalWords: InternalWord[] = allTokens.map((t, idx) => ({
+        text: t.text,
+        trailingSpace: idx === allTokens.length - 1 ? '' : t.trailingSpace || ' ',
+        italic: t.italic,
+        bold: t.bold,
+      }));
+
+      const groups = isHeading
+        ? [internalWords]
+        : groupSentencesIntoChunks(splitWordsIntoSentences(internalWords));
+
+      let cursor = 0;
+      for (let g = 0; g < groups.length; g++) {
+        const group = groups[g];
+        const isLastInBlock = g === groups.length - 1;
+        const groupTokens = allTokens.slice(cursor, cursor + group.length);
+        cursor += group.length;
+        if (groupTokens.length === 0) continue;
+
+        const chunkId = nextChunks.length;
+        nextChunks.push({
+          id: chunkId,
+          blockIndex: block.index,
+          ttsText: buildTtsText(groupTokens),
+          tokens: groupTokens,
+          startWordIndex: groupTokens[0].globalIndex,
+          endWordIndex: groupTokens[groupTokens.length - 1].globalIndex,
+          pauseAfterMs: isLastInBlock ? (isHeading ? 600 : 340) : 0,
+        });
+        newChunkIds.push(chunkId);
+      }
+    }
+
+    nextBlocks.push({ ...block, chunkIds: newChunkIds });
+  }
+
+  return {
+    ...chapter,
+    blocks: nextBlocks,
+    chunks: nextChunks,
   };
 }
