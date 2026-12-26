@@ -62,6 +62,10 @@ npm start
 
 Serves both the API and built UI at **http://localhost:3001**.
 
+### Android (Termux)
+
+Want to run Kokoro Read locally on an Android phone without a PC or Docker? See the community [Termux setup guide](docs/termux.md) (contributed by [@bi4key](https://github.com/bi4key)).
+
 ## Optional GPU Setup
 
 Once Docker has GPU access on your machine, stop the CPU container and start the GPU profile:
