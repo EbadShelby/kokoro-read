@@ -62,6 +62,14 @@ app.post('/api/tts', async (c) => {
 
 // Serve built SPA in production
 if (process.env.NODE_ENV === 'production') {
+  app.use('/sw.js', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-cache');
+  });
+  app.use('/manifest.webmanifest', async (c, next) => {
+    await next();
+    c.header('Content-Type', 'application/manifest+json; charset=utf-8');
+  });
   app.use('/*', serveStatic({ root: './dist' }));
   app.get('*', serveStatic({ path: './dist/index.html' }));
 }

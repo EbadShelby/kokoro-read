@@ -1,6 +1,7 @@
 import {
   ChevronRight,
   ClipboardPaste,
+  Download,
   FileText,
   Play,
   RefreshCw,
@@ -18,6 +19,7 @@ import type {
 import { createDocumentFromPaste, parseUploadedFile } from '../lib/parseDocument';
 import { getDocumentProgressPercent, getDocumentTotalWords } from '../lib/progress';
 import { SAMPLE_STORY } from '../lib/sampleText';
+import { usePwaInstall } from '../lib/usePwaInstall';
 import { LibraryModal } from './LibraryModal';
 import { Logo } from './Logo';
 
@@ -68,6 +70,7 @@ export function IngestView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const dragDepthRef = useRef(0);
+  const { canInstall, promptInstall } = usePwaInstall();
 
   const visibleRecentDocs = recentDocs.slice(0, 4);
   const remainingDocsCount = Math.max(0, recentDocs.length - 4);
@@ -208,16 +211,35 @@ export function IngestView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
-            style={{ color: 'var(--text-muted)' }}
-            aria-label="Open settings"
-            title="Settings"
-          >
-            <Settings className="h-5 w-5 stroke-[1.75]" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {canInstall && (
+              <button
+                type="button"
+                onClick={() => void promptInstall()}
+                className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition hover:opacity-85"
+                style={{
+                  borderColor: 'var(--accent)',
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent)',
+                }}
+                title="Install Kokoro Read as a full-screen app"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Install app</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label="Open settings"
+              title="Settings"
+            >
+              <Settings className="h-5 w-5 stroke-[1.75]" />
+            </button>
+          </div>
         </div>
       </header>
 
