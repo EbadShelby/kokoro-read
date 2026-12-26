@@ -32,7 +32,7 @@ export interface AudioEngineCallbacks {
   onBufferStateChange?: (bufferingChunkId: number | null) => void;
 }
 
-const PREFETCH_LOOKAHEAD = 3;
+const PREFETCH_LOOKAHEAD = 4;
 const VISUAL_LEAD_SECONDS = 0.025;
 
 function bufferToObjectUrl(audioBytes: ArrayBuffer, mimeType: string): string {
@@ -71,6 +71,7 @@ export class KokoroAudioEngine {
 
   private status: PlaybackStatus = 'idle';
   private generation = 0;
+  private prefetchRunId = 0;
   private currentChunkIndex = 0;
   private currentWordIndex = 0;
   private currentEntry: CachedChunkAudio | null = null;
@@ -272,6 +273,7 @@ export class KokoroAudioEngine {
 
   public pause(): void {
     this.generation++;
+    this.prefetchRunId++;
     this.clearTimersAndRaf();
     this.players[0].pause();
     this.players[1].pause();
@@ -299,6 +301,7 @@ export class KokoroAudioEngine {
     const chunkIdx = this.findChunkIndexForWord(clampedWord);
 
     this.generation++;
+    this.prefetchRunId++;
     const gen = this.generation;
     this.clearTimersAndRaf();
     this.stopPlayersOnly();
@@ -530,15 +533,26 @@ export class KokoroAudioEngine {
   }
 
   private prefetchAhead(startChunkIndex: number): void {
-    const end = Math.min(
-      this.chapter.chunks.length - 1,
-      startChunkIndex + PREFETCH_LOOKAHEAD - 1,
-    );
-    for (let idx = startChunkIndex; idx <= end; idx++) {
-      const chunk = this.chapter.chunks[idx];
-      if (!chunk) continue;
-      void this.ensureChunkAudio(chunk)
-        .then((entry) => {
+    const runId = ++this.prefetchRunId;
+    const gen = this.generation;
+
+    // Fetch sequentially (N+1 -> N+2 -> N+3 -> N+4) so N+1 gets 100% CPU priority
+    // and never contends with later chunks on CPU-only or mobile (Termux) devices.
+    void (async () => {
+      const end = Math.min(
+        this.chapter.chunks.length - 1,
+        startChunkIndex + PREFETCH_LOOKAHEAD - 1,
+      );
+
+      for (let idx = startChunkIndex; idx <= end; idx++) {
+        if (runId !== this.prefetchRunId || gen !== this.generation) return;
+        const chunk = this.chapter.chunks[idx];
+        if (!chunk) continue;
+
+        try {
+          const entry = await this.ensureChunkAudio(chunk);
+          if (runId !== this.prefetchRunId || gen !== this.generation) return;
+
           // Preload immediate next chunk into standby <audio> element for gapless handoff
           if (
             idx === this.currentChunkIndex + 1 &&
@@ -549,11 +563,12 @@ export class KokoroAudioEngine {
             standby.load();
             this.preloadedSlotUrl[this.standbySlot] = entry.objectUrl;
           }
-        })
-        .catch(() => {
-          // Prefetch failures will be surfaced only if playback actually reaches this chunk
-        });
-    }
+        } catch {
+          // Prefetch errors will surface only if playback actually reaches this chunk
+          if (runId !== this.prefetchRunId || gen !== this.generation) return;
+        }
+      }
+    })();
   }
 
   private ensureChunkAudio(chunk: TextChunk): Promise<CachedChunkAudio> {
@@ -693,6 +708,7 @@ export class KokoroAudioEngine {
 
   public dispose(): void {
     this.generation++;
+    this.prefetchRunId++;
     this.clearTimersAndRaf();
     this.abortAllInFlight();
     this.stopPlayersOnly();

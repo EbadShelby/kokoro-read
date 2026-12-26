@@ -51,8 +51,8 @@ const ABBREVIATIONS = new Set([
   'dec',
 ]);
 
-const TARGET_CHUNK_CHARS = 240;
-const MAX_CHUNK_CHARS = 360;
+const TARGET_CHUNK_CHARS = 150;
+const MAX_CHUNK_CHARS = 240;
 
 interface InternalWord {
   text: string;
