@@ -240,6 +240,7 @@ export async function exportChapterAudio(options: {
   kokoroBaseUrl: string;
   subtitleFormat: SubtitleFormat;
   pronunciationRules?: PronunciationRule[];
+  ignoreSymbols?: boolean;
   signal: AbortSignal;
   onProgress: (progress: ExportProgress) => void;
 }): Promise<ExportResult> {
@@ -249,6 +250,7 @@ export async function exportChapterAudio(options: {
     kokoroBaseUrl,
     subtitleFormat,
     pronunciationRules = [],
+    ignoreSymbols = true,
     signal,
     onProgress,
   } = options;
@@ -265,7 +267,13 @@ export async function exportChapterAudio(options: {
     }
 
     const chunk = chapter.chunks[i];
-    const prepared = prepareChunkForTts(chunk, pronunciationRules);
+    const prepared = prepareChunkForTts(chunk, pronunciationRules, {
+      ignoreSymbols,
+    });
+    if (prepared.isSilent) {
+      onProgress({ completed: i + 1, total, cachedHits });
+      continue;
+    }
     let audioBytes: ArrayBuffer;
     let timestamps;
     let timingSource: 'kokoro' | 'estimated';

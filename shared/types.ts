@@ -145,6 +145,7 @@ export interface ReaderPreferences {
   maxWidth: number;
   autoScroll: boolean;
   autoAdvanceChapter: boolean;
+  ignoreSymbols: boolean;
   showVoiceDetails: boolean;
   showOtherLanguages: boolean;
   pronunciationRules: PronunciationRule[];

@@ -61,6 +61,7 @@ export const DEFAULT_PREFERENCES: ReaderPreferences = {
   maxWidth: 640,
   autoScroll: true,
   autoAdvanceChapter: true,
+  ignoreSymbols: true,
   showVoiceDetails: false,
   showOtherLanguages: false,
   pronunciationRules: [],

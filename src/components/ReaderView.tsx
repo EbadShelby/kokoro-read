@@ -244,6 +244,7 @@ export function ReaderView({
       speed: prefs.speed,
       paragraphPauseMs: prefs.paragraphPauseMs,
       pronunciationRules: audioOnlyRules,
+      ignoreSymbols: prefs.ignoreSymbols,
       initialWordIndex: initialWord,
       callbacks: {
         onStatusChange: (nextStatus, err) => {
@@ -523,6 +524,11 @@ export function ReaderView({
   useEffect(() => {
     engineRef.current?.setPronunciationRules(audioOnlyRules);
   }, [audioOnlyRules]);
+
+  // Sync decorative-symbol filter live without recreating engine
+  useEffect(() => {
+    engineRef.current?.setIgnoreSymbols(prefs.ignoreSymbols);
+  }, [prefs.ignoreSymbols]);
 
   // Detect user manual scroll to pause auto-follow cleanly
   useEffect(() => {

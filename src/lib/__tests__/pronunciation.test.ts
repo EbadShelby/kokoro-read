@@ -110,4 +110,61 @@ describe('pronunciation rules & alignment projection', () => {
     expect(transformed.chunks[0].ttsText).toBe('Yang Kai gathered his Qi.');
     expect(original.rawText).toBe('Kai Yang gathered his Qi.');
   });
+
+  it('ignores status window dividers and decorative symbols while keeping highlights aligned', () => {
+    const doc = createDocumentFromPaste(
+      '================\n\n======== STATUS WINDOW ========\n\n| HP: 100/100 | STR: +15 | Rank: S+ |\n\n【System】 *Fireball* unlocked~~~',
+    );
+    const chunks = doc.chapters[0].chunks;
+
+    // 1. Pure divider chunk is marked silent (never sent to Kokoro)
+    const divider = prepareChunkForTts(chunks[0], []);
+    expect(divider.isSilent).toBe(true);
+    expect(divider.ttsText).toBe('');
+
+    // 2. Mixed divider + words speaks only the words and projects highlights onto all 4 display tokens
+    const header = prepareChunkForTts(chunks[1], []);
+    expect(header.isSilent).toBe(false);
+    expect(header.ttsText).toBe('STATUS WINDOW');
+
+    const headerTimings = alignPreparedChunkTimings(
+      chunks[1],
+      header,
+      [
+        { word: 'STATUS', start: 0.1, end: 0.5 },
+        { word: 'WINDOW', start: 0.5, end: 0.9 },
+      ],
+      'kokoro',
+      0.9,
+    );
+    expect(headerTimings).toHaveLength(chunks[1].tokens.length);
+    expect(headerTimings[1].start).toBe(0.1);
+    expect(headerTimings[2].end).toBe(0.9);
+    expect(headerTimings[3].start).toBeGreaterThanOrEqual(headerTimings[2].end);
+
+    // 3. Pipe-separated stats keep +15, 100/100, and S+ while dropping pipes
+    const stats = prepareChunkForTts(chunks[2], []);
+    expect(stats.ttsText).toBe('HP: 100/100 STR: +15 Rank: S+');
+
+    // 4. Ornamental brackets, asterisks, and trailing tildes stripped cleanly
+    const notif = prepareChunkForTts(chunks[3], []);
+    expect(notif.ttsText).toBe('System Fireball unlocked');
+  });
+
+  it('preserves real math, currency, #1, &, and collapses excessive dots while honoring ignoreSymbols=false', () => {
+    const doc = createDocumentFromPaste(
+      'Bring $4.50 for #1 (Tom & Jerry) since 2 + 2 = 4 and him..........this!',
+    );
+    const chunk = doc.chapters[0].chunks[0];
+
+    const cleaned = prepareChunkForTts(chunk, [], { ignoreSymbols: true });
+    expect(cleaned.ttsText).toBe(
+      'Bring $4.50 for #1 (Tom & Jerry) since 2 + 2 = 4 and him... this!',
+    );
+
+    const rawDoc = createDocumentFromPaste('======== STATUS ========');
+    const rawChunk = rawDoc.chapters[0].chunks[0];
+    const untouched = prepareChunkForTts(rawChunk, [], { ignoreSymbols: false });
+    expect(untouched.ttsText).toBe('======== STATUS ========');
+  });
 });

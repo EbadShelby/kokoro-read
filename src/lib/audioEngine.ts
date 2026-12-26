@@ -59,6 +59,7 @@ export class KokoroAudioEngine {
   private paragraphPauseMs: number;
   private pronunciationRules: PronunciationRule[];
   private rulesSignature: string;
+  private ignoreSymbols: boolean;
   private callbacks: AudioEngineCallbacks;
 
   private players: [HTMLAudioElement, HTMLAudioElement];
@@ -87,6 +88,7 @@ export class KokoroAudioEngine {
     speed: number;
     paragraphPauseMs: number;
     pronunciationRules?: PronunciationRule[];
+    ignoreSymbols?: boolean;
     initialWordIndex?: number;
     callbacks: AudioEngineCallbacks;
   }) {
@@ -97,6 +99,7 @@ export class KokoroAudioEngine {
     this.paragraphPauseMs = options.paragraphPauseMs;
     this.pronunciationRules = options.pronunciationRules ?? [];
     this.rulesSignature = serializePronunciationRules(this.pronunciationRules);
+    this.ignoreSymbols = options.ignoreSymbols ?? true;
     this.callbacks = options.callbacks;
 
     const a = new Audio();
@@ -130,7 +133,7 @@ export class KokoroAudioEngine {
   }
 
   private chunkKey(chunkId: number): string {
-    return `${this.chapter.id}:${chunkId}:${this.voiceSpec}:${this.kokoroBaseUrl}:${this.rulesSignature}`;
+    return `${this.chapter.id}:${chunkId}:${this.voiceSpec}:${this.kokoroBaseUrl}:${this.rulesSignature}:${this.ignoreSymbols ? '1' : '0'}`;
   }
 
   private setStatus(status: PlaybackStatus, errorMessage?: string): void {
@@ -203,6 +206,25 @@ export class KokoroAudioEngine {
     this.abortAllInFlight();
     this.pronunciationRules = rules;
     this.rulesSignature = nextSig;
+
+    if (wasPlaying) {
+      void this.playFromWord(resumeWord);
+    } else {
+      this.stopPlayersOnly();
+      this.currentEntry = null;
+      if (this.status !== 'idle') {
+        this.setStatus('paused');
+      }
+    }
+  }
+
+  public setIgnoreSymbols(enabled: boolean): void {
+    if (enabled === this.ignoreSymbols) return;
+    const wasPlaying = this.status === 'playing' || this.status === 'buffering';
+    const resumeWord = this.currentWordIndex;
+
+    this.abortAllInFlight();
+    this.ignoreSymbols = enabled;
 
     if (wasPlaying) {
       void this.playFromWord(resumeWord);
@@ -343,6 +365,27 @@ export class KokoroAudioEngine {
     const chunk = this.chapter.chunks[chunkIndex];
     if (!chunk) {
       this.setStatus('ended');
+      return;
+    }
+
+    // Smoothly glide past pure-symbol divider chunks (e.g. "========") without calling Kokoro
+    const preparedCheck = prepareChunkForTts(chunk, this.pronunciationRules, {
+      ignoreSymbols: this.ignoreSymbols,
+    });
+    if (preparedCheck.isSilent) {
+      this.currentChunkIndex = chunkIndex;
+      this.currentEntry = null;
+      this.currentWordIndex = chunk.endWordIndex;
+      this.reportWord(chunk.endWordIndex, chunkIndex, true);
+      const nextIndex = chunkIndex + 1;
+      if (nextIndex >= this.chapter.chunks.length) {
+        this.setStatus('ended');
+      } else {
+        this.pauseTimer = setTimeout(() => {
+          if (gen !== this.generation) return;
+          void this.startChunk(nextIndex, null, gen);
+        }, 60);
+      }
       return;
     }
 
@@ -549,6 +592,11 @@ export class KokoroAudioEngine {
         const chunk = this.chapter.chunks[idx];
         if (!chunk) continue;
 
+        const prepared = prepareChunkForTts(chunk, this.pronunciationRules, {
+          ignoreSymbols: this.ignoreSymbols,
+        });
+        if (prepared.isSilent) continue;
+
         try {
           const entry = await this.ensureChunkAudio(chunk);
           if (runId !== this.prefetchRunId || gen !== this.generation) return;
@@ -581,7 +629,9 @@ export class KokoroAudioEngine {
 
     const controller = new AbortController();
     this.abortControllers.set(key, controller);
-    const prepared = prepareChunkForTts(chunk, this.pronunciationRules);
+    const prepared = prepareChunkForTts(chunk, this.pronunciationRules, {
+      ignoreSymbols: this.ignoreSymbols,
+    });
 
     const buildEntry = (
       audioBytes: ArrayBuffer,

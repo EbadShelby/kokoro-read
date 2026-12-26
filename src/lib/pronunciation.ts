@@ -35,6 +35,90 @@ export interface PreparedChunkTts {
   expectedTokens: DisplayToken[];
   segments: AlignmentSegment[];
   hasReplacements: boolean;
+  isSilent: boolean;
+}
+
+export interface PrepareTtsOptions {
+  ignoreSymbols?: boolean;
+}
+
+const HAS_ALNUM_RE = /[\p{L}\p{N}]/u;
+const HAS_DIGIT_RE = /\d/;
+// Box drawing, block elements, geometric shapes, misc symbols, dingbats, decorative CJK brackets
+const DECORATIVE_UNICODE_RE =
+  /[\u2500-\u257F\u2580-\u259F\u25A0-\u25FF\u2600-\u26FF\u2700-\u27BF【】《》「」『』〔〕〈〉〖〗\[\]{}]/gu;
+
+/**
+ * Strips decorative symbols (status window dividers like ===, ---, ***, ~~~,
+ * box borders, vertical pipes, stray asterisks/underscores) while keeping
+ * natural punctuation, currency ($4.50), abbreviations (#1, Tom & Jerry),
+ * stat modifiers (+15, -5), and simple math (2 + 2 = 4).
+ */
+export function cleanTokenForSpeech(
+  raw: string,
+  prevRaw?: string,
+  nextRaw?: string,
+): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  // Pure symbol token (no letters or digits at all)
+  if (!HAS_ALNUM_RE.test(trimmed)) {
+    if (trimmed === '&') return '&';
+    // Keep single math operators only when directly between numeric tokens ("2 + 2 = 4")
+    if (
+      /^[+\-=×÷<>]$/.test(trimmed) &&
+      prevRaw &&
+      nextRaw &&
+      HAS_DIGIT_RE.test(prevRaw) &&
+      HAS_DIGIT_RE.test(nextRaw)
+    ) {
+      return trimmed;
+    }
+    return '';
+  }
+
+  let s = trimmed
+    // Strip Unicode borders, shapes, stars, dingbats, decorative brackets
+    .replace(DECORATIVE_UNICODE_RE, '')
+    // Strip decorative symbol runs (===, ~~~, ***, +++, backticks, carets, backslashes, ///, <<<, >>>)
+    .replace(/={2,}/g, '')
+    .replace(/\+{2,}/g, '')
+    .replace(/~+/g, '')
+    .replace(/\*+/g, '')
+    .replace(/[`^\\]+/g, '')
+    .replace(/\/{2,}/g, ' ')
+    .replace(/<{2,}|>{2,}/g, '')
+    // Repeated horizontal bars / ornamental dashes / bullets
+    .replace(/[—–―]{2,}/g, ' ')
+    .replace(/[•·・]{2,}/g, ' ')
+    // Vertical pipes used in tables/status boxes
+    .replace(/^\|+|\|+$/g, '')
+    .replace(/\|+/g, ', ')
+    // Underscores: strip decorative runs & edges, replace internal snake_case with space
+    .replace(/_{2,}/g, ' ')
+    .replace(/^_+|_+$/g, '')
+    .replace(/(?<=[\p{L}\p{N}])_(?=[\p{L}\p{N}])/gu, ' ')
+    // Repeated hyphens: strip at edges, treat internal "--" as soft pause/space
+    .replace(/^-{2,}|-{2,}$/g, '')
+    .replace(/-{2,}/g, ', ')
+    // Hash symbols: keep "#1", strip decorative "###Title" or "#Status"
+    .replace(/^#+(?!\d)/g, '')
+    .replace(/#{2,}/g, '')
+    // Collapse excessive dots ("him..........this" -> "him... this", "wait......." -> "wait...")
+    .replace(/\.{4,}(?=[\p{L}\p{N}])/gu, '... ')
+    .replace(/\.{4,}/g, '...')
+    // Strip stray single leading/trailing decorative symbols (=, <, >, /)
+    // while keeping signed numbers ("+15", "-5") and ranks ("S+", "100+")
+    .replace(/^[=<>\/]+|[=<>\/]+$/g, '')
+    .replace(/^\+(?!\d)/g, '')
+    .replace(/^-(?!\d)/g, '')
+    .replace(/-+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!s || !HAS_ALNUM_RE.test(s)) return '';
+  return s;
 }
 
 function splitEdgePunctuation(raw: string): TokenEdgeParts {
@@ -82,14 +166,28 @@ function wordsEqual(a: string, b: string, caseSensitive: boolean): boolean {
 
 /**
  * Prepares a chunk's spoken text and expected-token alignment map using active
- * pronunciation rules while preserving punctuation, quotes, and possessives.
+ * pronunciation rules and optional decorative-symbol filtering while preserving
+ * punctuation, quotes, and possessives.
  */
 export function prepareChunkForTts(
   chunk: TextChunk,
   rules: PronunciationRule[],
+  options: PrepareTtsOptions = {},
 ): PreparedChunkTts {
+  const ignoreSymbols = options.ignoreSymbols ?? true;
   const compiled = compileRules(rules);
-  if (compiled.length === 0 || chunk.tokens.length === 0) {
+
+  if (chunk.tokens.length === 0) {
+    return {
+      ttsText: '',
+      expectedTokens: [],
+      segments: [],
+      hasReplacements: false,
+      isSilent: true,
+    };
+  }
+
+  if (compiled.length === 0 && !ignoreSymbols) {
     return {
       ttsText: chunk.ttsText,
       expectedTokens: chunk.tokens,
@@ -100,6 +198,7 @@ export function prepareChunkForTts(
         expectedEnd: i,
       })),
       hasReplacements: false,
+      isSilent: chunk.ttsText.trim().length === 0,
     };
   }
 
@@ -147,17 +246,45 @@ export function prepareChunkForTts(
     }
 
     if (!matched) {
-      const expIdx = expectedTokens.length;
-      expectedTokens.push({
-        globalIndex: expIdx,
-        text: chunk.tokens[i].text,
-        trailingSpace: ' ',
-      });
+      const originalText = chunk.tokens[i].text;
+      const cleaned = ignoreSymbols
+        ? cleanTokenForSpeech(
+            originalText,
+            i > 0 ? chunk.tokens[i - 1].text : undefined,
+            i < chunk.tokens.length - 1 ? chunk.tokens[i + 1].text : undefined,
+          )
+        : originalText;
+
+      if (cleaned !== originalText) {
+        hasReplacements = true;
+      }
+
+      if (!cleaned) {
+        segments.push({
+          displayStart: i,
+          displayEnd: i,
+          expectedStart: -1,
+          expectedEnd: -1,
+        });
+        i++;
+        continue;
+      }
+
+      const splitParts = cleaned.split(/\s+/).filter(Boolean);
+      const expectedStart = expectedTokens.length;
+      for (const part of splitParts) {
+        expectedTokens.push({
+          globalIndex: expectedTokens.length,
+          text: part,
+          trailingSpace: ' ',
+        });
+      }
+      const expectedEnd = expectedTokens.length - 1;
       segments.push({
         displayStart: i,
         displayEnd: i,
-        expectedStart: expIdx,
-        expectedEnd: expIdx,
+        expectedStart,
+        expectedEnd,
       });
       i++;
       continue;
@@ -175,19 +302,23 @@ export function prepareChunkForTts(
         wIdx === matched.toWords.length - 1
           ? `${lastParts.possessive}${lastParts.trailing}`
           : '';
-      expectedTokens.push({
-        globalIndex: expectedTokens.length,
-        text: `${prefix}${word}${suffix}`,
-        trailingSpace: ' ',
-      });
+      const rawCombined = `${prefix}${word}${suffix}`;
+      const emitted = ignoreSymbols ? cleanTokenForSpeech(rawCombined) || word : rawCombined;
+      for (const part of emitted.split(/\s+/).filter(Boolean)) {
+        expectedTokens.push({
+          globalIndex: expectedTokens.length,
+          text: part,
+          trailingSpace: ' ',
+        });
+      }
     });
     const expectedEnd = expectedTokens.length - 1;
 
     segments.push({
       displayStart: i,
       displayEnd: i + spanLen - 1,
-      expectedStart,
-      expectedEnd,
+      expectedStart: expectedEnd >= expectedStart ? expectedStart : -1,
+      expectedEnd: expectedEnd >= expectedStart ? expectedEnd : -1,
     });
 
     i += spanLen;
@@ -204,6 +335,7 @@ export function prepareChunkForTts(
     expectedTokens,
     segments,
     hasReplacements,
+    isSilent: ttsText.length === 0,
   };
 }
 
@@ -218,6 +350,14 @@ export function alignPreparedChunkTimings(
   timingSource: 'kokoro' | 'estimated',
   fallbackDurationSeconds: number,
 ): AlignedWordTiming[] {
+  if (prepared.isSilent || prepared.expectedTokens.length === 0) {
+    return chunk.tokens.map((t) => ({
+      globalIndex: t.globalIndex,
+      start: 0,
+      end: 0,
+    }));
+  }
+
   if (!prepared.hasReplacements) {
     return timingSource === 'kokoro' && rawTimestamps.length > 0
       ? alignChunkTimings(chunk.tokens, rawTimestamps, fallbackDurationSeconds)
@@ -229,9 +369,14 @@ export function alignPreparedChunkTimings(
       ? alignChunkTimings(prepared.expectedTokens, rawTimestamps, fallbackDurationSeconds)
       : estimateTimingsFromDuration(prepared.expectedTokens, fallbackDurationSeconds);
 
-  const projected: AlignedWordTiming[] = new Array(chunk.tokens.length);
+  const projected: Array<AlignedWordTiming | undefined> = new Array(chunk.tokens.length);
 
   for (const seg of prepared.segments) {
+    if (seg.expectedStart < 0 || seg.expectedEnd < 0) {
+      // Skipped decorative symbol token — filled monotonically below
+      continue;
+    }
+
     const dCount = seg.displayEnd - seg.displayStart + 1;
     const eCount = seg.expectedEnd - seg.expectedStart + 1;
 
@@ -290,7 +435,22 @@ export function alignPreparedChunkTimings(
     }
   }
 
-  return projected;
+  // Fill skipped decorative symbol tokens monotonically from neighboring spoken timings
+  const firstAssigned = projected.find((t): t is AlignedWordTiming => Boolean(t));
+  let lastEnd = 0;
+  return chunk.tokens.map((token, idx) => {
+    const existing = projected[idx];
+    if (existing) {
+      lastEnd = existing.end;
+      return existing;
+    }
+    const anchor = idx === 0 && firstAssigned ? firstAssigned.start : lastEnd;
+    return {
+      globalIndex: token.globalIndex,
+      start: lastEnd,
+      end: Math.max(lastEnd, anchor),
+    };
+  });
 }
 
 function escapeRegExp(str: string): string {

@@ -58,8 +58,12 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
     void (async () => {
       let hits = 0;
       for (const c of chapter.chunks) {
-        const prepared = prepareChunkForTts(c, audioOnlyRules);
-        if (await hasCachedChunkAudio(prepared.ttsText, voiceSpec)) hits++;
+        const prepared = prepareChunkForTts(c, audioOnlyRules, {
+          ignoreSymbols: prefs.ignoreSymbols,
+        });
+        if (prepared.isSilent || (await hasCachedChunkAudio(prepared.ttsText, voiceSpec))) {
+          hits++;
+        }
       }
       if (!cancelled) setCachedCount(hits);
     })();
@@ -67,7 +71,7 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
       cancelled = true;
       abortRef.current?.abort();
     };
-  }, [audioOnlyRules, chapter, voiceSpec]);
+  }, [audioOnlyRules, chapter, prefs.ignoreSymbols, voiceSpec]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -97,6 +101,7 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
         kokoroBaseUrl: prefs.kokoroBaseUrl,
         subtitleFormat,
         pronunciationRules: audioOnlyRules,
+        ignoreSymbols: prefs.ignoreSymbols,
         signal: controller.signal,
         onProgress: setProgress,
       });

@@ -753,6 +753,26 @@ export function SettingsModal({
                 ariaLabel="Auto-advance chapters"
               />
             </div>
+
+            <div
+              className="flex items-center justify-between gap-4 rounded-xl border px-3.5 py-3"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div>
+                <div className="text-sm font-medium">Ignore decorative symbols</div>
+                <div className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Skip dividers (===, ---, ***), box borders, and stray symbols while keeping math, currency, and normal punctuation
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={prefs.ignoreSymbols}
+                onChange={(checked) => onChange({ ignoreSymbols: checked })}
+                ariaLabel="Ignore decorative symbols"
+              />
+            </div>
           </section>
 
           {/* Kokoro Server */}
