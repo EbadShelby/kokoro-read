@@ -7,6 +7,7 @@ import {
   Sparkles,
   Square,
   Volume2,
+  X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type {
@@ -33,6 +34,7 @@ interface SettingsPopoverProps {
   onSleepTimerChange: (mode: SleepTimerMode) => void;
   onChange: (patch: Partial<ReaderPreferences>) => void;
   onOpenFullSettings: () => void;
+  onClose?: () => void;
 }
 
 const SPEED_PRESETS = [0.85, 1.0, 1.25, 1.5, 1.75];
@@ -87,6 +89,7 @@ export function SettingsPopover({
   onSleepTimerChange,
   onChange,
   onOpenFullSettings,
+  onClose,
 }: SettingsPopoverProps) {
   const voiceGroups = getGroupedVoices(voices, {
     includeOtherLanguages: prefs.showOtherLanguages,
@@ -140,7 +143,7 @@ export function SettingsPopover({
 
   return (
     <div
-      className="animate-popover-in reader-scroll max-h-[calc(100vh-8rem)] w-[340px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border p-4 text-sm"
+      className="animate-sheet-in sm:animate-popover-in flex max-h-[78dvh] w-full flex-col overflow-hidden rounded-t-3xl border-t border-x text-sm sm:max-h-[calc(100dvh-7.5rem)] sm:w-[344px] sm:rounded-2xl sm:border"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-strong)',
@@ -149,21 +152,45 @@ export function SettingsPopover({
       }}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="mb-3.5 flex items-center justify-between">
-        <div className="flex items-center gap-2 font-medium">
-          <SlidersHorizontal className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-          <span>Voice &amp; Playback</span>
+      {/* Sticky Header (with drag pill & close button on mobile) */}
+      <div
+        className="shrink-0 border-b px-4 pb-3 pt-2.5 sm:border-b-0 sm:pb-0 sm:pt-4"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <div
+          className="mx-auto mb-2.5 h-1 w-9 rounded-full opacity-40 sm:hidden"
+          style={{ backgroundColor: 'var(--text-muted)' }}
+        />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-medium">
+            <SlidersHorizontal className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+            <span>Voice &amp; Playback</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenFullSettings}
+              className="text-xs font-medium transition hover:opacity-80"
+              style={{ color: 'var(--accent)' }}
+            >
+              All settings
+            </button>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex h-8 w-8 items-center justify-center rounded-full transition hover:bg-white/10 sm:hidden"
+                style={{ color: 'var(--text-muted)' }}
+                aria-label="Close voice and playback settings"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={onOpenFullSettings}
-          className="text-xs font-medium transition hover:opacity-80"
-          style={{ color: 'var(--accent)' }}
-        >
-          All settings
-        </button>
       </div>
 
+      <div className="reader-scroll overscroll-contain flex-1 overflow-y-auto p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pt-3.5 sm:pb-4">
       <div className="space-y-3.5">
         {/* Primary Voice */}
         <div>
@@ -476,6 +503,7 @@ export function SettingsPopover({
             ariaLabel="Auto-scroll while reading"
           />
         </div>
+      </div>
       </div>
     </div>
   );

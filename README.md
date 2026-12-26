@@ -21,7 +21,7 @@ Paste text or Markdown, or drop `.txt`, `.md`, `.epub`, and `.pdf` files to star
 ## Features
 
 - **Quick Paste & Uploads:** Paste plain text or Markdown (`Ctrl+V` anywhere), upload `.txt`, `.md`, `.epub` (with chapter switching and auto-advance), or `.pdf` files, and jump straight into your next read in one click with **Paste new text**.
-- **Distraction-Free Reader:** Clean reading canvas with a live remaining read-time pill, reading progress bar, bottom text fade, smart auto-scroll that pauses when you scroll manually, screen wake lock while playing, a built-in sleep timer (`15m`, `30m`, `45m`, or end of chapter), responsive mobile header, and compact `⚙` / `Tt` popovers.
+- **Distraction-Free Reader:** Clean reading canvas with a live remaining read-time pill, reading progress bar, bottom text fade, smart auto-scroll that pauses when you scroll manually, screen wake lock while playing, a built-in sleep timer (`15m`, `30m`, `45m`, or end of chapter), compact mobile layout with bottom sheets, and `Add to Home screen` full-screen support.
 - **Word-Level Sync:** Splits text into short sentence chunks, prefetches sequentially for smooth CPU and mobile playback, and aligns Kokoro word timestamps back to the original formatted text so numbers, quotes, and hyphenated words stay in sync.
 - **Voices, Blending & Pronunciation Rules:** Loads all voices from Kokoro-FastAPI (minimal English names by default, with optional IDs/grades and other languages in Settings), 1-click voice previews, 2-voice Kokoro blending, custom pronunciation rules with JSON import/export (audio only or screen + audio), and instant speed control (`0.7x` to `2.0x`).
 - **12 Themes & 10 Reading Fonts:** Warm, Black, Sepia, Light, Catppuccin (*Mocha*, *Macchiato*, *Frappé*, *Latte*), Dracula, Nord, and Gruvbox (*Dark*, *Light*), plus 10 reading fonts (*Inter, Lexend, Atkinson Hyperlegible, Source Sans, Literata, Lora, Merriweather, Newsreader, EB Garamond, JetBrains Mono*) with `Compact / Normal / Relaxed` spacing and `Narrow / Comfortable / Wide` page widths.
@@ -62,9 +62,11 @@ npm run dev
 
 Open **http://localhost:5173** in your browser.
 
-### Android (Termux)
+## Using on Your Phone
 
-Want to run Kokoro Read locally on an Android phone without a PC or Docker? See the community [Termux setup guide](docs/termux.md) (contributed by [@bi4key](https://github.com/bi4key)).
+- **Home Wi-Fi (Fastest & easiest):** Start Kokoro Read on your PC or laptop with `docker compose up -d`, then open `http://<your-computer-ip>:3001` in your phone's browser. Works on both Android and iOS with zero phone storage or heavy battery drain. *(Tip: Remember to run `docker compose down` if you switch to public Wi-Fi.)*
+- **Anywhere with Tailscale (Free private HTTPS):** Install [Tailscale](https://tailscale.com/) on your computer and phone, then run `sudo tailscale serve --bg 3001` on your host machine to get a private `https://` URL that works over mobile data. Using HTTPS also enables **Screen Wake Lock** and lets you tap **Add to Home screen** in your mobile browser to launch Kokoro Read full-screen like a native app.
+- **Standalone on Android (Termux):** Want to run everything directly on a 64-bit (`arm64-v8a`) Android phone without a PC or Docker? See the community [Termux setup guide](docs/termux.md) (contributed by [@bi4key](https://github.com/bi4key)).
 
 ## Optional GPU Setup
 

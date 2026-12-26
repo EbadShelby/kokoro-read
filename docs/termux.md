@@ -6,9 +6,10 @@ You can run both `Kokoro-FastAPI` and **Kokoro Read** completely locally on Andr
 
 ## Before You Start
 
-1. Install **Termux** from [F-Droid](https://f-droid.org/packages/com.termux/) (avoid the outdated Play Store version).
-2. In Android Settings, set **Battery optimization** for Termux to **Unrestricted** so Android does not kill the background TTS server.
-3. Make sure you have ~3 to 4 GB of free storage and a stable connection. First-time setup takes about 10 to 15 minutes depending on your phone and internet speed.
+1. **Requires 64-bit Android (`arm64-v8a` / `aarch64`):** `Kokoro-FastAPI` and its Python dependencies (`espeakng-loader`, PyTorch) do not provide 32-bit ARM (`armv7l`) wheels. Make sure you install the **`arm64-v8a`** (or universal) Termux APK. You can verify in Termux by running `uname -m` (it should print `aarch64`). *(If your phone is 32-bit, or you want faster TTS without battery drain, run Kokoro Read via Docker on a PC/laptop instead and open it from your phone browser over Wi-Fi or Tailscale.)*
+2. Install **Termux** from [F-Droid](https://f-droid.org/packages/com.termux/) (avoid the outdated Play Store version).
+3. In Android Settings, set **Battery optimization** for Termux to **Unrestricted** so Android does not kill the background TTS server.
+4. Make sure you have ~3 to 4 GB of free storage and a stable connection. First-time setup takes about 10 to 15 minutes depending on your phone and internet speed.
 
 ## 1. Install
 

@@ -12,7 +12,7 @@ export function ThemePicker({ value, onChange }: ThemePickerProps) {
 
   return (
     <div className="space-y-2.5">
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
         {THEME_FAMILIES.map((family) => {
           const isSelected = family.id === activeFamily.id;
           const previewVariant =
@@ -29,7 +29,7 @@ export function ThemePicker({ value, onChange }: ThemePickerProps) {
                   onChange(family.defaultThemeId);
                 }
               }}
-              className="relative flex flex-col items-center gap-1 rounded-xl border px-1 py-2 transition hover:opacity-90"
+              className="relative flex flex-col items-center gap-1 rounded-xl border px-0.5 py-2 transition hover:opacity-90 sm:px-1"
               style={{
                 backgroundColor: previewVariant.bg,
                 borderColor: isSelected ? previewVariant.accent : 'var(--border-strong)',
@@ -59,7 +59,7 @@ export function ThemePicker({ value, onChange }: ThemePickerProps) {
                 Aa
               </span>
               <span
-                className="max-w-full truncate text-[10.5px] font-medium"
+                className="max-w-full truncate text-[10px] font-medium tracking-tight sm:text-[10.5px]"
                 style={{ color: previewVariant.text }}
               >
                 {family.label}

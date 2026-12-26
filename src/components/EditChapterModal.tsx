@@ -66,12 +66,12 @@ export function EditChapterModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 backdrop-blur-xs sm:p-4"
       style={{ backgroundColor: 'rgba(0, 0, 0, 0.58)' }}
       onClick={onClose}
     >
       <div
-        className="animate-popover-in flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border"
+        className="animate-popover-in flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border sm:max-h-[88dvh] sm:rounded-3xl"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-strong)',

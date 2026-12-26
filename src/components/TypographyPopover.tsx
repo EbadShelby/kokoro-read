@@ -1,4 +1,4 @@
-import { Minus, Plus } from 'lucide-react';
+import { Minus, Plus, X } from 'lucide-react';
 import type { ReaderPreferences } from '../../shared/types';
 import { READER_FONTS } from '../lib/fonts';
 import { ThemePicker } from './ThemePicker';
@@ -6,6 +6,7 @@ import { ThemePicker } from './ThemePicker';
 interface TypographyPopoverProps {
   prefs: ReaderPreferences;
   onChange: (patch: Partial<ReaderPreferences>) => void;
+  onClose?: () => void;
 }
 
 const FONT_SIZE_STEPS = [16, 18, 20, 22, 24, 27, 30, 34];
@@ -66,7 +67,7 @@ function WidthIcon({ width }: { width: 'narrow' | 'comfortable' | 'wide' }) {
   );
 }
 
-export function TypographyPopover({ prefs, onChange }: TypographyPopoverProps) {
+export function TypographyPopover({ prefs, onChange, onClose }: TypographyPopoverProps) {
   const sizeIdx = closestIndex(prefs.fontSize, FONT_SIZE_STEPS);
   const spacingIdx = closestIndex(
     prefs.lineHeight,
@@ -79,7 +80,7 @@ export function TypographyPopover({ prefs, onChange }: TypographyPopoverProps) {
 
   return (
     <div
-      className="animate-popover-in reader-scroll max-h-[calc(100vh-8rem)] w-[328px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border p-4 text-sm"
+      className="animate-sheet-in sm:animate-popover-in flex max-h-[78dvh] w-full flex-col overflow-hidden rounded-t-3xl border-t border-x text-sm sm:max-h-[calc(100dvh-7.5rem)] sm:w-[336px] sm:rounded-2xl sm:border"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-strong)',
@@ -88,6 +89,32 @@ export function TypographyPopover({ prefs, onChange }: TypographyPopoverProps) {
       }}
       onClick={(e) => e.stopPropagation()}
     >
+      {/* Mobile Bottom Sheet Handle + Header */}
+      <div
+        className="shrink-0 border-b px-4 pb-2.5 pt-2.5 sm:hidden"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <div
+          className="mx-auto mb-2.5 h-1 w-9 rounded-full opacity-40"
+          style={{ backgroundColor: 'var(--text-muted)' }}
+        />
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-semibold">Appearance</span>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-8 w-8 items-center justify-center rounded-full transition hover:bg-white/10"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label="Close appearance settings"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="reader-scroll overscroll-contain flex-1 overflow-y-auto p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-4">
       <div className="space-y-4">
         {/* Theme Family Swatches + Flavor Dropdown */}
         <div>
@@ -258,6 +285,7 @@ export function TypographyPopover({ prefs, onChange }: TypographyPopoverProps) {
             })}
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

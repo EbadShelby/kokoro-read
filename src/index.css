@@ -249,10 +249,12 @@ html,
 body,
 #root {
   height: 100%;
+  height: 100dvh;
   margin: 0;
   background-color: var(--bg-canvas);
   color: var(--text-ui);
   font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Zero-lag imperative word highlighting driven via data-state attributes */
@@ -263,8 +265,10 @@ body,
   transition: color 90ms ease-out, opacity 160ms ease-out, background-color 90ms ease-out;
 }
 
-.reader-word:hover {
-  background-color: var(--accent-soft);
+@media (hover: hover) {
+  .reader-word:hover {
+    background-color: var(--accent-soft);
+  }
 }
 
 /* Mode 1: Cumulative (matches Google Reading Mode screenshot) */
@@ -339,8 +343,24 @@ body,
   }
 }
 
-.animate-popover-in {
+@utility animate-popover-in {
   animation: popover-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Mobile bottom sheet slide-up entrance */
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@utility animate-sheet-in {
+  animation: sheet-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* Custom sleek slim range slider */

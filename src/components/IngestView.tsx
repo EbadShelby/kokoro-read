@@ -183,7 +183,7 @@ export function IngestView({
 
       {/* Top Navigation */}
       <header
-        className="border-b px-6 py-4"
+        className="border-b px-4 py-3.5 sm:px-6 sm:py-4"
         style={{
           backgroundColor: 'var(--bg-header)',
           borderColor: 'var(--border-subtle)',
@@ -222,7 +222,7 @@ export function IngestView({
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-6">
+      <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-6">
         {/* Helpful Offline Hint */}
         {health !== null && !health.ok && (
           <div
@@ -333,9 +333,9 @@ export function IngestView({
                 handleStartReading(true);
               }
             }}
-            rows={8}
-            placeholder="Paste text or Markdown here, or drop a .txt, .md, .epub, or .pdf file anywhere on this page..."
-            className="reader-scroll w-full resize-y rounded-2xl border p-4 text-[15px] leading-relaxed outline-none transition focus:border-[var(--accent)]"
+            rows={6}
+            placeholder="Paste text or Markdown here, or upload a .txt, .md, .epub, or .pdf file..."
+            className="reader-scroll min-h-[140px] w-full resize-y rounded-2xl border p-3.5 text-[15px] leading-relaxed outline-none transition focus:border-[var(--accent)] sm:min-h-[195px] sm:p-4"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-subtle)',
@@ -355,7 +355,14 @@ export function IngestView({
                   <span className="ml-2 hidden opacity-65 sm:inline">(Ctrl+Enter to play)</span>
                 </span>
               ) : (
-                <span>Tip: Press Ctrl+V anywhere on this screen to paste instantly</span>
+                <>
+                  <span className="hidden sm:inline">
+                    Tip: Press Ctrl+V anywhere on this screen to paste instantly
+                  </span>
+                  <span className="sm:hidden">
+                    Paste text or upload a file to start listening
+                  </span>
+                </>
               )}
             </div>
 
@@ -446,7 +453,7 @@ export function IngestView({
                           e.stopPropagation();
                           onDeleteDocument(doc.id);
                         }}
-                        className="rounded-lg p-1.5 opacity-0 transition hover:bg-red-500/15 hover:text-red-400 group-hover:opacity-100"
+                        className="rounded-lg p-1.5 opacity-65 transition hover:bg-red-500/15 hover:text-red-400 sm:opacity-0 sm:group-hover:opacity-100"
                         style={{ color: 'var(--text-muted)' }}
                         aria-label={`Delete ${doc.title}`}
                         title="Remove from recent reads"

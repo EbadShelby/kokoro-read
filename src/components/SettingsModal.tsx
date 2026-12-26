@@ -278,12 +278,12 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 backdrop-blur-xs sm:p-4"
       style={{ backgroundColor: 'rgba(0, 0, 0, 0.58)' }}
       onClick={onClose}
     >
       <div
-        className="animate-popover-in flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border"
+        className="animate-popover-in flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border sm:max-h-[86dvh] sm:rounded-3xl"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-strong)',
@@ -312,7 +312,7 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="reader-scroll flex-1 space-y-6 overflow-y-auto px-5 py-5 text-sm sm:px-6">
+        <div className="reader-scroll overscroll-contain flex-1 space-y-6 overflow-y-auto px-4 py-4 text-sm sm:px-6 sm:py-5">
           {/* Voices */}
           <section className="space-y-3">
             <h3
@@ -500,46 +500,48 @@ export function SettingsModal({
                 borderColor: 'var(--border-subtle)',
               }}
             >
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={ruleFrom}
-                  onChange={(e) => setRuleFrom(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleAddRule();
-                  }}
-                  placeholder="Word or phrase"
-                  className="min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-strong)',
-                    color: 'var(--text-ui)',
-                  }}
-                />
-                <ArrowRight
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: 'var(--text-muted)' }}
-                />
-                <input
-                  type="text"
-                  value={ruleTo}
-                  onChange={(e) => setRuleTo(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleAddRule();
-                  }}
-                  placeholder="Speak as"
-                  className="min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-strong)',
-                    color: 'var(--text-ui)',
-                  }}
-                />
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-1.5">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={ruleFrom}
+                    onChange={(e) => setRuleFrom(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleAddRule();
+                    }}
+                    placeholder="Word or phrase"
+                    className="min-w-0 flex-1 rounded-xl border px-2.5 py-2 text-xs outline-none focus:border-[var(--accent)] sm:py-1.5"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-ui)',
+                    }}
+                  />
+                  <ArrowRight
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+                  <input
+                    type="text"
+                    value={ruleTo}
+                    onChange={(e) => setRuleTo(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleAddRule();
+                    }}
+                    placeholder="Speak as"
+                    className="min-w-0 flex-1 rounded-xl border px-2.5 py-2 text-xs outline-none focus:border-[var(--accent)] sm:py-1.5"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-ui)',
+                    }}
+                  />
+                </div>
                 <button
                   type="button"
                   disabled={!ruleFrom.trim() || !ruleTo.trim()}
                   onClick={handleAddRule}
-                  className="flex h-[30px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-xs font-medium transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35"
+                  className="flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl px-3 text-xs font-medium transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35 sm:h-[30px] sm:px-2.5"
                   style={{
                     backgroundColor: 'var(--accent)',
                     color: 'var(--accent-contrast)',

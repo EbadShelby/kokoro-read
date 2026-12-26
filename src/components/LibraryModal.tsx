@@ -36,7 +36,10 @@ export function LibraryModal({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    searchInputRef.current?.focus();
+    // Only auto-focus search on desktop pointers so mobile doesn't pop up the keyboard immediately
+    if (window.matchMedia('(pointer: fine)').matches) {
+      searchInputRef.current?.focus();
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -68,12 +71,12 @@ export function LibraryModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 backdrop-blur-xs sm:p-4"
       style={{ backgroundColor: 'rgba(0, 0, 0, 0.58)' }}
       onClick={onClose}
     >
       <div
-        className="animate-popover-in flex max-h-[84vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border"
+        className="animate-popover-in flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border sm:max-h-[84dvh] sm:rounded-3xl"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-strong)',
@@ -172,7 +175,7 @@ export function LibraryModal({
         </div>
 
         {/* Scrollable List */}
-        <div className="reader-scroll flex-1 overflow-y-auto p-4">
+        <div className="reader-scroll overscroll-contain flex-1 overflow-y-auto p-3 sm:p-4">
           {filteredDocs.length === 0 ? (
             <div
               className="py-12 text-center text-sm"
@@ -223,7 +226,13 @@ export function LibraryModal({
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-3">
+                    <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+                      <span
+                        className="font-mono text-[11px] sm:hidden"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {pct}%
+                      </span>
                       <div className="hidden w-20 items-center gap-2 sm:flex">
                         <div
                           className="h-1 flex-1 overflow-hidden rounded-full"

@@ -1,0 +1,17 @@
+{
+  "name": "Kokoro Read",
+  "short_name": "Kokoro Read",
+  "description": "Local read-along TTS reader with word-level highlighting powered by Kokoro-FastAPI",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1f1c18",
+  "theme_color": "#26231f",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

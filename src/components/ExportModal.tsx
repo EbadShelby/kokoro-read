@@ -141,14 +141,14 @@ export function ExportModal({ chapter, prefs, voices, onClose }: ExportModalProp
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 backdrop-blur-xs sm:p-4"
       style={{ backgroundColor: 'rgba(0, 0, 0, 0.58)' }}
       onClick={() => {
         if (!exporting) onClose();
       }}
     >
       <div
-        className="animate-popover-in w-full max-w-md rounded-3xl border p-5 sm:p-6"
+        className="animate-popover-in max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border p-5 sm:rounded-3xl sm:p-6"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-strong)',

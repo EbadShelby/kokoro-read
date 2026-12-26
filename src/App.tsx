@@ -36,9 +36,21 @@ export default function App() {
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [voices, setVoices] = useState<KokoroVoiceInfo[]>([]);
 
-  // Apply selected visual theme on document root
+  // Apply selected visual theme on document root and sync mobile browser address bar color
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', prefs.theme);
+    const headerColor = getComputedStyle(document.documentElement)
+      .getPropertyValue('--bg-header')
+      .trim();
+    if (headerColor) {
+      let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.name = 'theme-color';
+        document.head.appendChild(meta);
+      }
+      meta.content = headerColor;
+    }
   }, [prefs.theme]);
 
   // Load saved library from IndexedDB on boot

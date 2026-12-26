@@ -851,7 +851,7 @@ export function ReaderView({
       <main
         ref={scrollContainerRef}
         data-highlight-mode={prefs.highlightMode}
-        className="reader-scroll relative flex-1 overflow-y-auto px-6 pb-40 pt-10 sm:px-10"
+        className="reader-scroll relative flex-1 overflow-y-auto px-5 pb-36 pt-7 sm:px-10 sm:pb-40 sm:pt-10"
         style={{ fontFamily: getFontCssFamily(prefs.fontFamily) }}
       >
         <article
@@ -974,7 +974,7 @@ export function ReaderView({
                   <textarea
                     autoFocus
                     rows={2}
-                    placeholder="Press Ctrl+V here to load and read new text..."
+                    placeholder="Paste text here to load and read..."
                     onPaste={(e) => {
                       const pasted = e.clipboardData.getData('text/plain');
                       if (pasted.trim()) {
@@ -1030,9 +1030,18 @@ export function ReaderView({
         }}
       />
 
-      {/* Popovers */}
+      {/* Mobile Backdrop for Bottom Sheets */}
+      {activePopover && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px] sm:hidden"
+          onClick={() => setActivePopover(null)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Popovers (Bottom Sheets on mobile, Floating Popovers on desktop) */}
       {activePopover === 'settings' && (
-        <div className="fixed bottom-24 left-4 z-40 sm:left-1/2 sm:-translate-x-[260px]">
+        <div className="fixed inset-x-0 bottom-0 z-50 sm:inset-x-auto sm:bottom-24 sm:left-1/2 sm:z-40 sm:-translate-x-[260px]">
           <SettingsPopover
             prefs={prefs}
             voices={voices}
@@ -1044,13 +1053,18 @@ export function ReaderView({
               setActivePopover(null);
               onOpenSettings();
             }}
+            onClose={() => setActivePopover(null)}
           />
         </div>
       )}
 
       {activePopover === 'typography' && (
-        <div className="fixed bottom-24 right-4 z-40 sm:left-1/2 sm:right-auto sm:translate-x-[-60px]">
-          <TypographyPopover prefs={prefs} onChange={onUpdatePrefs} />
+        <div className="fixed inset-x-0 bottom-0 z-50 sm:inset-x-auto sm:bottom-24 sm:left-1/2 sm:z-40 sm:-translate-x-[60px]">
+          <TypographyPopover
+            prefs={prefs}
+            onChange={onUpdatePrefs}
+            onClose={() => setActivePopover(null)}
+          />
         </div>
       )}
 
@@ -1078,37 +1092,39 @@ export function ReaderView({
 
       {/* Bottom 3-Button Google Reading Mode Dock */}
       <footer
-        className="z-20 shrink-0 px-6 pb-5 pt-2"
+        className="z-20 shrink-0 px-4 pb-[max(1.1rem,env(safe-area-inset-bottom))] pt-2 sm:px-6 sm:pb-5"
         style={{ backgroundColor: 'var(--bg-canvas)' }}
       >
-        <div className="mx-auto flex max-w-md items-center justify-between">
+        <div className="mx-auto grid max-w-md grid-cols-[1fr_auto_1fr] items-center">
           {/* Left: Audio & Voice Settings (Gear) */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setActivePopover((p) => (p === 'settings' ? null : 'settings'));
-            }}
-            className="flex items-center gap-1.5 rounded-full p-2.5 transition hover:bg-white/10"
-            style={{
-              color:
-                activePopover === 'settings' ? 'var(--accent)' : 'var(--text-unread)',
-            }}
-            aria-label="Voice and playback settings"
-            title="Voice, speed & highlight settings"
-          >
-            <Settings className="h-6 w-6 stroke-[1.75]" />
-            <span className="hidden font-mono text-xs sm:inline">
-              {prefs.speed.toFixed(prefs.speed % 1 === 0 ? 0 : 2)}×
-            </span>
-          </button>
+          <div className="flex justify-start">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActivePopover((p) => (p === 'settings' ? null : 'settings'));
+              }}
+              className="flex items-center gap-1 rounded-full px-2 py-2 transition hover:bg-white/10 sm:gap-1.5 sm:p-2.5"
+              style={{
+                color:
+                  activePopover === 'settings' ? 'var(--accent)' : 'var(--text-unread)',
+              }}
+              aria-label="Voice and playback settings"
+              title="Voice, speed & highlight settings"
+            >
+              <Settings className="h-6 w-6 stroke-[1.75]" />
+              <span className="font-mono text-[11px] sm:text-xs">
+                {prefs.speed.toFixed(prefs.speed % 1 === 0 ? 0 : 2)}×
+              </span>
+            </button>
+          </div>
 
           {/* Center: Prev · Play/Pause Circle · Next */}
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 sm:gap-4">
             <button
               type="button"
               onClick={() => void engineRef.current?.skipChunk(-1)}
-              className="rounded-full p-2 transition hover:bg-white/10"
+              className="rounded-full p-2.5 transition hover:bg-white/10 sm:p-2"
               style={{ color: 'var(--text-muted)' }}
               aria-label="Previous sentence"
               title="Previous sentence (←)"
@@ -1140,7 +1156,7 @@ export function ReaderView({
             <button
               type="button"
               onClick={() => void engineRef.current?.skipChunk(1)}
-              className="rounded-full p-2 transition hover:bg-white/10"
+              className="rounded-full p-2.5 transition hover:bg-white/10 sm:p-2"
               style={{ color: 'var(--text-muted)' }}
               aria-label="Next sentence"
               title="Next sentence (→)"
@@ -1150,22 +1166,24 @@ export function ReaderView({
           </div>
 
           {/* Right: Typography (Tt) */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setActivePopover((p) => (p === 'typography' ? null : 'typography'));
-            }}
-            className="flex h-11 w-11 items-center justify-center rounded-full text-xl font-semibold tracking-tight transition hover:bg-white/10"
-            style={{
-              color:
-                activePopover === 'typography' ? 'var(--accent)' : 'var(--text-unread)',
-            }}
-            aria-label="Typography and theme settings"
-            title="Theme, font & spacing"
-          >
-            Tt
-          </button>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActivePopover((p) => (p === 'typography' ? null : 'typography'));
+              }}
+              className="flex h-11 w-11 items-center justify-center rounded-full text-xl font-semibold tracking-tight transition hover:bg-white/10"
+              style={{
+                color:
+                  activePopover === 'typography' ? 'var(--accent)' : 'var(--text-unread)',
+              }}
+              aria-label="Typography and theme settings"
+              title="Theme, font & spacing"
+            >
+              Tt
+            </button>
+          </div>
         </div>
       </footer>
     </div>
