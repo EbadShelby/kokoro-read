@@ -32,7 +32,9 @@ export interface AudioEngineCallbacks {
   onBufferStateChange?: (bufferingChunkId: number | null) => void;
 }
 
-const PREFETCH_LOOKAHEAD = 4;
+const PREFETCH_MIN_CHUNKS = 4;
+const PREFETCH_MAX_CHUNKS = 8;
+const PREFETCH_TARGET_CHARS = 1200;
 const VISUAL_LEAD_SECONDS = 0.025;
 
 function bufferToObjectUrl(audioBytes: ArrayBuffer, mimeType: string): string {
@@ -432,6 +434,9 @@ export class KokoroAudioEngine {
     if (gen !== this.generation) return;
     this.callbacks.onBufferStateChange?.(null);
 
+    // Start prefetching ahead immediately while the active audio element prepares to play
+    this.prefetchAhead(chunkIndex + 1);
+
     // Pick the player that already preloaded this URL if available
     if (this.preloadedSlotUrl[this.standbySlot] === entry.objectUrl) {
       this.activeSlot = this.standbySlot;
@@ -522,7 +527,6 @@ export class KokoroAudioEngine {
 
     this.setStatus('playing');
     this.startRafLoop();
-    this.prefetchAhead(chunkIndex + 1);
   }
 
   private handleChunkEnded(finishedChunkIndex: number, gen: number): void {
@@ -600,15 +604,20 @@ export class KokoroAudioEngine {
     const runId = ++this.prefetchRunId;
     const gen = this.generation;
 
-    // Fetch sequentially (N+1 -> N+2 -> N+3 -> N+4) so N+1 gets 100% CPU priority
-    // and never contends with later chunks on CPU-only or mobile (Termux) devices.
+    // Fetch sequentially (N+1 -> N+2 -> ...) so the immediate next chunk always gets
+    // 100% CPU priority while building a ~1,200-char (4 to 8 chunk) buffer for smooth
+    // playback across fast dialogue bursts and occasional CPU/Wi-Fi spikes.
     void (async () => {
-      const end = Math.min(
+      const maxEnd = Math.min(
         this.chapter.chunks.length - 1,
-        startChunkIndex + PREFETCH_LOOKAHEAD - 1,
+        startChunkIndex + PREFETCH_MAX_CHUNKS - 1,
       );
 
-      for (let idx = startChunkIndex; idx <= end; idx++) {
+      let fetchedCount = 0;
+      let bufferedChars = 0;
+      let preloadedNextSpoken = false;
+
+      for (let idx = startChunkIndex; idx <= maxEnd; idx++) {
         if (runId !== this.prefetchRunId || gen !== this.generation) return;
         const chunk = this.chapter.chunks[idx];
         if (!chunk) continue;
@@ -618,19 +627,33 @@ export class KokoroAudioEngine {
         });
         if (prepared.isSilent) continue;
 
+        if (
+          fetchedCount >= PREFETCH_MIN_CHUNKS &&
+          bufferedChars >= PREFETCH_TARGET_CHARS
+        ) {
+          break;
+        }
+
         try {
           const entry = await this.ensureChunkAudio(chunk);
           if (runId !== this.prefetchRunId || gen !== this.generation) return;
 
-          // Preload immediate next chunk into standby <audio> element for gapless handoff
+          fetchedCount++;
+          bufferedChars += prepared.ttsText.length;
+
+          // Preload the first upcoming spoken chunk into standby <audio> for gapless handoff
           if (
-            idx === this.currentChunkIndex + 1 &&
+            !preloadedNextSpoken &&
+            idx > this.currentChunkIndex &&
             this.preloadedSlotUrl[this.standbySlot] !== entry.objectUrl
           ) {
+            preloadedNextSpoken = true;
             const standby = this.standbyPlayer;
             standby.src = entry.objectUrl;
             standby.load();
             this.preloadedSlotUrl[this.standbySlot] = entry.objectUrl;
+          } else if (idx > this.currentChunkIndex) {
+            preloadedNextSpoken = true;
           }
         } catch {
           // Prefetch errors will surface only if playback actually reaches this chunk
@@ -737,7 +760,7 @@ export class KokoroAudioEngine {
 
   private abortNonEssentialPrefetches(targetChunkIdx: number): void {
     const keepKeys = new Set<string>();
-    for (let i = targetChunkIdx; i <= targetChunkIdx + PREFETCH_LOOKAHEAD; i++) {
+    for (let i = targetChunkIdx; i <= targetChunkIdx + PREFETCH_MAX_CHUNKS; i++) {
       const c = this.chapter.chunks[i];
       if (c) keepKeys.add(this.chunkKey(c.id));
     }
