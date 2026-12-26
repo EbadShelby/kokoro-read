@@ -1,4 +1,13 @@
-import { Loader2, Minus, Plus, SlidersHorizontal, Sparkles, Square, Volume2 } from 'lucide-react';
+import {
+  Loader2,
+  Minus,
+  Moon,
+  Plus,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Volume2,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type {
   HighlightMode,
@@ -14,9 +23,14 @@ import {
 import { formatVoiceLabel, getGroupedVoices, type VoiceGroup } from '../lib/voices';
 import { ToggleSwitch } from './ToggleSwitch';
 
+export type SleepTimerMode = 'off' | '15' | '30' | '45' | 'chapter';
+
 interface SettingsPopoverProps {
   prefs: ReaderPreferences;
   voices: KokoroVoiceInfo[];
+  sleepTimerMode: SleepTimerMode;
+  sleepRemainingLabel: string | null;
+  onSleepTimerChange: (mode: SleepTimerMode) => void;
   onChange: (patch: Partial<ReaderPreferences>) => void;
   onOpenFullSettings: () => void;
 }
@@ -68,6 +82,9 @@ function VoiceOptions({
 export function SettingsPopover({
   prefs,
   voices,
+  sleepTimerMode,
+  sleepRemainingLabel,
+  onSleepTimerChange,
   onChange,
   onOpenFullSettings,
 }: SettingsPopoverProps) {
@@ -123,7 +140,7 @@ export function SettingsPopover({
 
   return (
     <div
-      className="animate-popover-in w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border p-4 text-sm"
+      className="animate-popover-in reader-scroll max-h-[calc(100vh-8rem)] w-[340px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border p-4 text-sm"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-strong)',
@@ -393,6 +410,51 @@ export function SettingsPopover({
                   }}
                 >
                   {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Sleep Timer */}
+        <div>
+          <div className="mb-1.5 flex items-center justify-between text-xs">
+            <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--text-muted)' }}>
+              <Moon className="h-3.5 w-3.5" style={{ color: sleepTimerMode !== 'off' ? 'var(--accent)' : 'var(--text-muted)' }} />
+              <span>Sleep timer</span>
+            </span>
+            {sleepRemainingLabel && (
+              <span className="font-mono text-[11px]" style={{ color: 'var(--accent)' }}>
+                {sleepRemainingLabel}
+              </span>
+            )}
+          </div>
+          <div
+            className="grid grid-cols-5 gap-1 rounded-xl p-1"
+            style={{ backgroundColor: 'var(--bg-canvas)' }}
+          >
+            {(
+              [
+                { id: 'off', label: 'Off' },
+                { id: '15', label: '15m' },
+                { id: '30', label: '30m' },
+                { id: '45', label: '45m' },
+                { id: 'chapter', label: 'End' },
+              ] as Array<{ id: SleepTimerMode; label: string }>
+            ).map((opt) => {
+              const active = sleepTimerMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onSleepTimerChange(opt.id)}
+                  className="rounded-lg py-1.5 text-xs font-medium transition"
+                  style={{
+                    backgroundColor: active ? 'var(--bg-surface-hover)' : 'transparent',
+                    color: active ? 'var(--accent)' : 'var(--text-muted)',
+                  }}
+                >
+                  {opt.label}
                 </button>
               );
             })}

@@ -1,15 +1,17 @@
 import {
   ArrowRight,
+  Download,
   Loader2,
   Plus,
   RefreshCw,
   Settings,
   Square,
   Trash2,
+  Upload,
   Volume2,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   KokoroHealthResponse,
   KokoroVoiceInfo,
@@ -90,6 +92,8 @@ export function SettingsModal({
   const [ruleFrom, setRuleFrom] = useState('');
   const [ruleTo, setRuleTo] = useState('');
   const [ruleReplaceDisplay, setRuleReplaceDisplay] = useState(false);
+  const [ruleTransferNotice, setRuleTransferNotice] = useState<string | null>(null);
+  const importRulesInputRef = useRef<HTMLInputElement | null>(null);
 
   const rules = prefs.pronunciationRules ?? [];
 
@@ -164,6 +168,96 @@ export function SettingsModal({
     onChange({
       pronunciationRules: rules.filter((r) => r.id !== id),
     });
+  };
+
+  const handleExportRules = () => {
+    if (rules.length === 0) return;
+    const payload = JSON.stringify(
+      {
+        version: 1,
+        rules: rules.map(({ from, to, replaceDisplay, caseSensitive, enabled }) => ({
+          from,
+          to,
+          replaceDisplay: Boolean(replaceDisplay),
+          caseSensitive: Boolean(caseSensitive),
+          enabled,
+        })),
+      },
+      null,
+      2,
+    );
+    const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'kokoro-read-pronunciation-rules.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setRuleTransferNotice(`Exported ${rules.length} ${rules.length === 1 ? 'rule' : 'rules'}.`);
+  };
+
+  const handleImportRulesFile = async (file: File | undefined) => {
+    if (!file) return;
+    setRuleTransferNotice(null);
+    try {
+      const parsed = JSON.parse(await file.text()) as
+        | { rules?: unknown }
+        | unknown[];
+      const rawList = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray(parsed.rules)
+          ? parsed.rules
+          : null;
+
+      if (!rawList) {
+        setRuleTransferNotice('Invalid JSON file. Expected a pronunciation rules list.');
+        return;
+      }
+
+      const existingKeys = new Set(rules.map((r) => r.from.trim().toLowerCase()));
+      const added: PronunciationRule[] = [];
+
+      for (const item of rawList) {
+        if (!item || typeof item !== 'object') continue;
+        const entry = item as Partial<PronunciationRule>;
+        const from = String(entry.from ?? '').trim();
+        const to = String(entry.to ?? '').trim();
+        if (!from || !to) continue;
+        const key = from.toLowerCase();
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+
+        const id =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `rule_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+        added.push({
+          id,
+          from,
+          to,
+          replaceDisplay: Boolean(entry.replaceDisplay),
+          caseSensitive: Boolean(entry.caseSensitive),
+          enabled: entry.enabled !== false,
+        });
+      }
+
+      if (added.length === 0) {
+        setRuleTransferNotice('No new rules found (duplicates were skipped).');
+        return;
+      }
+
+      onChange({ pronunciationRules: [...added, ...rules] });
+      setRuleTransferNotice(
+        `Imported ${added.length} new ${added.length === 1 ? 'rule' : 'rules'}.`,
+      );
+    } catch {
+      setRuleTransferNotice('Could not read file. Make sure it is valid JSON.');
+    } finally {
+      if (importRulesInputRef.current) importRulesInputRef.current.value = '';
+    }
   };
 
   const handleClearAudioCache = async () => {
@@ -342,17 +436,62 @@ export function SettingsModal({
 
           {/* Pronunciation & Name Replacements */}
           <section className="space-y-3">
-            <div>
-              <h3
-                className="text-xs font-semibold uppercase tracking-wider"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                Pronunciation Rules
-              </h3>
-              <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-                Replace mispronounced words or names automatically across all reads.
-              </p>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3
+                  className="text-xs font-semibold uppercase tracking-wider"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  Pronunciation Rules
+                </h3>
+                <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Replace mispronounced words or names automatically across all reads.
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => importRulesInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-muted)',
+                  }}
+                  title="Import rules from JSON"
+                >
+                  <Upload className="h-3 w-3" />
+                  <span>Import</span>
+                </button>
+                {rules.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleExportRules}
+                    className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-muted)',
+                    }}
+                    title="Export rules to JSON"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>Export</span>
+                  </button>
+                )}
+                <input
+                  ref={importRulesInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => void handleImportRulesFile(e.target.files?.[0])}
+                />
+              </div>
             </div>
+
+            {ruleTransferNotice && (
+              <div className="text-xs" style={{ color: 'var(--accent)' }}>
+                {ruleTransferNotice}
+              </div>
+            )}
 
             <div
               className="space-y-2.5 rounded-2xl border p-3"

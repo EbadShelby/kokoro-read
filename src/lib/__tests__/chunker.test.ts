@@ -1,7 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { createDocumentFromPaste, isEpubBoilerplateChapter } from '../parseDocument';
+import { getDocumentProgressPercent, getDocumentTotalWords } from '../progress';
 
 describe('parseDocument & chunker', () => {
+  it('computes overall book progress across multi-chapter documents', () => {
+    const ch1 = createDocumentFromPaste('One two three four five.').chapters[0];
+    const ch2 = createDocumentFromPaste('Six seven eight nine ten.').chapters[0];
+    const book = {
+      ...createDocumentFromPaste('One two three four five.'),
+      chapters: [ch1, ch2],
+      currentChapterIndex: 1,
+      currentWordIndex: 2,
+    };
+
+    expect(getDocumentTotalWords(book)).toBe(10);
+    // 5 words in chapter 1 + 2 words in chapter 2 = 7 / 10 = 70%
+    expect(getDocumentProgressPercent(book)).toBe(70);
+  });
   it('skips WebToEpub cover/information/TOC boilerplate while keeping real chapters', () => {
     expect(
       isEpubBoilerplateChapter({

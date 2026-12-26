@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { parseCaptionedBody, parseVoicesPayload } from '../kokoro.js';
+import {
+  parseCaptionedBody,
+  parseVoicesPayload,
+  resolveKokoroUrl,
+} from '../kokoro.js';
+
+describe('resolveKokoroUrl', () => {
+  it('uses Docker KOKORO_BASE_URL when browser sends default localhost:8880, while honoring custom URLs', () => {
+    const prev = process.env.KOKORO_BASE_URL;
+    try {
+      process.env.KOKORO_BASE_URL = 'http://kokoro-tts:8880';
+      expect(resolveKokoroUrl('')).toBe('http://kokoro-tts:8880');
+      expect(resolveKokoroUrl('http://localhost:8880')).toBe('http://kokoro-tts:8880');
+      expect(resolveKokoroUrl('http://192.168.1.50:8881/')).toBe('http://192.168.1.50:8881');
+    } finally {
+      if (prev === undefined) delete process.env.KOKORO_BASE_URL;
+      else process.env.KOKORO_BASE_URL = prev;
+    }
+  });
+});
 
 describe('parseVoicesPayload', () => {
   it('parses Kokoro-FastAPI rich voice objects and prioritizes English voices', () => {

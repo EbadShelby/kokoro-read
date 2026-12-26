@@ -6,12 +6,24 @@ import type {
   TtsResponse,
 } from '../shared/types.js';
 
-const DEFAULT_KOKORO_URL = process.env.KOKORO_BASE_URL || 'http://localhost:8880';
+const LOCAL_FALLBACK_URL = 'http://localhost:8880';
 
 export function resolveKokoroUrl(override?: string | null): string {
-  const candidate = (override || DEFAULT_KOKORO_URL).trim();
-  if (!candidate) return DEFAULT_KOKORO_URL;
-  return candidate.replace(/\/+$/, '');
+  const envDefault = (process.env.KOKORO_BASE_URL || LOCAL_FALLBACK_URL)
+    .trim()
+    .replace(/\/+$/, '');
+  const candidate = (override || '').trim().replace(/\/+$/, '');
+
+  // When running inside Docker (KOKORO_BASE_URL=http://kokoro-tts:8880), treat the
+  // browser's default "http://localhost:8880" as "use server default" so 1-command
+  // Docker Compose works out of the box without users having to change Settings.
+  if (
+    !candidate ||
+    (candidate === LOCAL_FALLBACK_URL && envDefault !== LOCAL_FALLBACK_URL)
+  ) {
+    return envDefault;
+  }
+  return candidate;
 }
 
 function getMimeType(format: TtsRequest['format']): string {

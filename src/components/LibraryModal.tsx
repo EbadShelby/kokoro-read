@@ -1,6 +1,7 @@
 import { FileText, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SavedDocument, SourceType } from '../../shared/types';
+import { getDocumentProgressPercent, getDocumentTotalWords } from '../lib/progress';
 import { Logo } from './Logo';
 
 interface LibraryModalProps {
@@ -11,16 +12,6 @@ interface LibraryModalProps {
 }
 
 type FilterTab = 'all' | SourceType;
-
-function docTotalWords(doc: SavedDocument): number {
-  return doc.chapters.reduce((sum, ch) => sum + ch.totalWords, 0);
-}
-
-function docProgressPct(doc: SavedDocument): number {
-  const ch = doc.chapters[doc.currentChapterIndex];
-  if (!ch || ch.totalWords === 0) return 0;
-  return Math.min(100, Math.round((doc.currentWordIndex / ch.totalWords) * 100));
-}
 
 function formatRelativeTime(timestamp: number): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
@@ -192,8 +183,8 @@ export function LibraryModal({
           ) : (
             <div className="space-y-2">
               {filteredDocs.map((doc) => {
-                const words = docTotalWords(doc);
-                const pct = docProgressPct(doc);
+                const words = getDocumentTotalWords(doc);
+                const pct = getDocumentProgressPercent(doc);
                 return (
                   <div
                     key={doc.id}

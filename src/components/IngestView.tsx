@@ -16,6 +16,7 @@ import type {
   SavedDocument,
 } from '../../shared/types';
 import { createDocumentFromPaste, parseUploadedFile } from '../lib/parseDocument';
+import { getDocumentProgressPercent, getDocumentTotalWords } from '../lib/progress';
 import { SAMPLE_STORY } from '../lib/sampleText';
 import { LibraryModal } from './LibraryModal';
 import { Logo } from './Logo';
@@ -35,16 +36,6 @@ function estimateWords(text: string): number {
   const trimmed = text.trim();
   if (!trimmed) return 0;
   return trimmed.split(/\s+/).length;
-}
-
-function docTotalWords(doc: SavedDocument): number {
-  return doc.chapters.reduce((sum, ch) => sum + ch.totalWords, 0);
-}
-
-function docProgressPct(doc: SavedDocument): number {
-  const ch = doc.chapters[doc.currentChapterIndex];
-  if (!ch || ch.totalWords === 0) return 0;
-  return Math.min(100, Math.round((doc.currentWordIndex / ch.totalWords) * 100));
 }
 
 function formatRelativeTime(timestamp: number): string {
@@ -411,8 +402,8 @@ export function IngestView({
 
             <div className="grid gap-2.5 sm:grid-cols-2">
               {visibleRecentDocs.map((doc) => {
-                const words = docTotalWords(doc);
-                const pct = docProgressPct(doc);
+                const words = getDocumentTotalWords(doc);
+                const pct = getDocumentProgressPercent(doc);
                 return (
                   <div
                     key={doc.id}

@@ -79,7 +79,7 @@ export function TypographyPopover({ prefs, onChange }: TypographyPopoverProps) {
 
   return (
     <div
-      className="animate-popover-in w-[328px] max-w-[calc(100vw-2rem)] rounded-2xl border p-4 text-sm"
+      className="animate-popover-in reader-scroll max-h-[calc(100vh-8rem)] w-[328px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border p-4 text-sm"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-strong)',

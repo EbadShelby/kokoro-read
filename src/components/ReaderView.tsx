@@ -6,6 +6,7 @@ import {
   ClipboardPaste,
   Download,
   Loader2,
+  Moon,
   Pause,
   Pencil,
   Play,
@@ -26,7 +27,7 @@ import { applyDisplayRulesToChapter } from '../lib/pronunciation';
 import { buildVoiceSpec } from '../lib/storage';
 import { EditChapterModal } from './EditChapterModal';
 import { ExportModal } from './ExportModal';
-import { SettingsPopover } from './SettingsPopover';
+import { SettingsPopover, type SleepTimerMode } from './SettingsPopover';
 import { TypographyPopover } from './TypographyPopover';
 
 interface ReaderViewProps {
@@ -92,6 +93,9 @@ export function ReaderView({
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [showManualPasteBox, setShowManualPasteBox] = useState(false);
+  const [sleepTimerMode, setSleepTimerMode] = useState<SleepTimerMode>('off');
+  const [sleepEndsAt, setSleepEndsAt] = useState<number | null>(null);
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
   const [currentWordDisplay, setCurrentWordDisplay] = useState<number>(
     chapterIndex === doc.currentChapterIndex ? doc.currentWordIndex : 0,
   );
@@ -359,13 +363,100 @@ export function ReaderView({
       status === 'playing' || status === 'buffering' ? 'playing' : 'paused';
   }, [status]);
 
-  // Auto-advance to the next chapter in multi-chapter EPUBs when enabled
+  // Screen Wake Lock: keep screen awake on mobile/desktop while actively reading
   useEffect(() => {
-    if (
-      status !== 'ended' ||
-      !prefs.autoAdvanceChapter ||
-      chapterIndex >= doc.chapters.length - 1
-    ) {
+    const shouldHoldLock = status === 'playing' || status === 'buffering';
+    const nav = navigator as Navigator & {
+      wakeLock?: {
+        request: (type: 'screen') => Promise<{ release: () => Promise<void> }>;
+      };
+    };
+    if (!shouldHoldLock || !nav.wakeLock) return;
+
+    let sentinel: { release: () => Promise<void> } | null = null;
+    let cancelled = false;
+
+    const acquire = async () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      try {
+        sentinel = await nav.wakeLock!.request('screen');
+        if (cancelled) {
+          await sentinel.release();
+          sentinel = null;
+        }
+      } catch {
+        // Ignore browser battery-saver / permission rejections
+      }
+    };
+
+    void acquire();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && !sentinel) {
+        void acquire();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (sentinel) {
+        void sentinel.release().catch(() => {});
+        sentinel = null;
+      }
+    };
+  }, [status]);
+
+  // Timed Sleep Timer countdown
+  useEffect(() => {
+    if (!sleepEndsAt) {
+      setSleepRemainingSec(null);
+      return;
+    }
+
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((sleepEndsAt - Date.now()) / 1000));
+      setSleepRemainingSec(remaining);
+      if (remaining <= 0) {
+        engineRef.current?.pause();
+        setSleepTimerMode('off');
+        setSleepEndsAt(null);
+      }
+    };
+
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [sleepEndsAt]);
+
+  const handleSleepTimerChange = useCallback((mode: SleepTimerMode) => {
+    setSleepTimerMode(mode);
+    if (mode === '15' || mode === '30' || mode === '45') {
+      const mins = Number(mode);
+      setSleepEndsAt(Date.now() + mins * 60 * 1000);
+    } else {
+      setSleepEndsAt(null);
+    }
+  }, []);
+
+  const sleepRemainingLabel = useMemo(() => {
+    if (sleepTimerMode === 'chapter') return 'End of chapter';
+    if (sleepRemainingSec === null) return null;
+    const mins = Math.floor(sleepRemainingSec / 60);
+    const secs = sleepRemainingSec % 60;
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  }, [sleepRemainingSec, sleepTimerMode]);
+
+  // Auto-advance to the next chapter in multi-chapter EPUBs (unless sleep timer stops at chapter end)
+  useEffect(() => {
+    if (status !== 'ended') return;
+
+    if (sleepTimerMode === 'chapter') {
+      setSleepTimerMode('off');
+      return;
+    }
+
+    if (!prefs.autoAdvanceChapter || chapterIndex >= doc.chapters.length - 1) {
       return;
     }
     const timer = setTimeout(() => {
@@ -377,7 +468,14 @@ export function ReaderView({
       });
     }, 900);
     return () => clearTimeout(timer);
-  }, [chapterIndex, doc.chapters.length, onProgressChange, prefs.autoAdvanceChapter, status]);
+  }, [
+    chapterIndex,
+    doc.chapters.length,
+    onProgressChange,
+    prefs.autoAdvanceChapter,
+    sleepTimerMode,
+    status,
+  ]);
 
   // Sync live speed changes without recreating engine or re-fetching chunks
   useEffect(() => {
@@ -523,22 +621,22 @@ export function ReaderView({
         if (activePopover) setActivePopover(null);
       }}
     >
-      {/* Top Bar (inspired by Google Reading Mode header) */}
+      {/* Top Bar (responsive: single row on desktop, clean 2-row with chapter bar on mobile) */}
       <header
-        className="relative z-20 shrink-0 border-b px-5 py-3.5 sm:px-8"
+        className="relative z-20 shrink-0 border-b px-4 py-3 sm:px-8 sm:py-3.5"
         style={{
           backgroundColor: 'var(--bg-header)',
           borderColor: 'var(--border-subtle)',
         }}
       >
         <div
-          className="mx-auto flex items-center justify-between gap-3"
+          className="mx-auto flex items-center justify-between gap-2 sm:gap-3"
           style={{ maxWidth: `${Math.max(prefs.maxWidth + 80, 720)}px` }}
         >
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             {/* Read-time blue outline pill matching screenshot */}
             <span
-              className="shrink-0 rounded-full border-[1.5px] px-3.5 py-1 text-sm font-medium tracking-tight"
+              className="shrink-0 rounded-full border-[1.5px] px-3 py-0.5 text-xs font-medium tracking-tight sm:px-3.5 sm:py-1 sm:text-sm"
               style={{
                 borderColor: 'var(--accent)',
                 color: 'var(--accent)',
@@ -547,8 +645,28 @@ export function ReaderView({
               {readTimeLabel}
             </span>
 
+            {sleepRemainingLabel && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleSleepTimerChange('off');
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium transition hover:opacity-80"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  backgroundColor: 'var(--bg-canvas)',
+                  color: 'var(--accent)',
+                }}
+                title="Sleep timer active (click to turn off)"
+              >
+                <Moon className="h-3 w-3" />
+                <span>{sleepTimerMode === 'chapter' ? 'Ch. end' : sleepRemainingLabel}</span>
+              </button>
+            )}
+
             {doc.chapters.length > 1 ? (
-              <div className="flex min-w-0 items-center gap-1">
+              <div className="hidden min-w-0 items-center gap-1 sm:flex">
                 <button
                   type="button"
                   disabled={chapterIndex <= 0}
@@ -561,7 +679,7 @@ export function ReaderView({
                 <select
                   value={chapterIndex}
                   onChange={(e) => switchChapter(Number(e.target.value))}
-                  className="max-w-[220px] truncate rounded-lg border px-2 py-1 text-xs outline-none sm:max-w-[320px]"
+                  className="max-w-[260px] truncate rounded-lg border px-2 py-1 text-xs outline-none md:max-w-[320px]"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
                     borderColor: 'var(--border-subtle)',
@@ -595,7 +713,7 @@ export function ReaderView({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
             <button
               type="button"
               onClick={() => {
@@ -637,6 +755,54 @@ export function ReaderView({
             </button>
           </div>
         </div>
+
+        {/* Compact mobile chapter switcher row for multi-chapter EPUBs */}
+        {doc.chapters.length > 1 && (
+          <div className="mt-2.5 flex items-center gap-1.5 sm:hidden">
+            <button
+              type="button"
+              disabled={chapterIndex <= 0}
+              onClick={() => switchChapter(chapterIndex - 1)}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition hover:opacity-80 disabled:opacity-30"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-subtle)',
+              }}
+              aria-label="Previous chapter"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <select
+              value={chapterIndex}
+              onChange={(e) => switchChapter(Number(e.target.value))}
+              className="min-w-0 flex-1 truncate rounded-lg border px-2.5 py-1.5 text-xs outline-none"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-ui)',
+              }}
+            >
+              {doc.chapters.map((ch, i) => (
+                <option key={ch.id} value={i}>
+                  {i + 1}. {ch.title}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={chapterIndex >= doc.chapters.length - 1}
+              onClick={() => switchChapter(chapterIndex + 1)}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition hover:opacity-80 disabled:opacity-30"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-subtle)',
+              }}
+              aria-label="Next chapter"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        )}
 
         {/* Hairline reading progress indicator */}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-transparent">
@@ -870,6 +1036,9 @@ export function ReaderView({
           <SettingsPopover
             prefs={prefs}
             voices={voices}
+            sleepTimerMode={sleepTimerMode}
+            sleepRemainingLabel={sleepRemainingLabel}
+            onSleepTimerChange={handleSleepTimerChange}
             onChange={onUpdatePrefs}
             onOpenFullSettings={() => {
               setActivePopover(null);

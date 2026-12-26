@@ -12,8 +12,22 @@ services:
       - API_LOG_LEVEL=INFO
     restart: unless-stopped
 
-  # Optional NVIDIA GPU accelerated service (requires nvidia-container-toolkit):
-  # Stop CPU first (`docker compose down`), then run: `docker compose --profile gpu up -d kokoro-tts-gpu`
+  # Kokoro Read web app + API (open http://localhost:3001)
+  kokoro-read:
+    build: .
+    container_name: kokoro-read-app
+    ports:
+      - "3001:3001"
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      - KOKORO_BASE_URL=http://kokoro-tts:8880
+    depends_on:
+      - kokoro-tts
+    restart: unless-stopped
+
+  # Optional NVIDIA GPU accelerated Kokoro service (requires nvidia-container-toolkit):
+  # Run: `docker compose down && docker compose --profile gpu up -d kokoro-tts-gpu kokoro-read`
   kokoro-tts-gpu:
     profiles: ["gpu"]
     image: ghcr.io/remsky/kokoro-fastapi-gpu:latest
@@ -23,6 +37,10 @@ services:
     environment:
       - USE_GPU=true
       - API_LOG_LEVEL=INFO
+    networks:
+      default:
+        aliases:
+          - kokoro-tts
     deploy:
       resources:
         reservations:

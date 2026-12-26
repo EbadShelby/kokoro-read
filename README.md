@@ -21,46 +21,46 @@ Paste text or Markdown, or drop `.txt`, `.md`, `.epub`, and `.pdf` files to star
 ## Features
 
 - **Quick Paste & Uploads:** Paste plain text or Markdown (`Ctrl+V` anywhere), upload `.txt`, `.md`, `.epub` (with chapter switching and auto-advance), or `.pdf` files, and jump straight into your next read in one click with **Paste new text**.
-- **Distraction-Free Reader:** Clean reading canvas with a live remaining read-time pill, reading progress bar, bottom text fade, smart auto-scroll that pauses when you scroll manually, and compact `⚙` / `Tt` popovers.
-- **Word-Level Sync:** Splits text into short sentence chunks, prefetches 3 chunks ahead, and aligns Kokoro word timestamps back to the original formatted text so numbers, quotes, and hyphenated words stay in sync.
-- **Voices, Blending & Pronunciation Rules:** Loads all voices from Kokoro-FastAPI (minimal English names by default, with optional IDs/grades and other languages in Settings), 1-click voice previews, 2-voice Kokoro blending, custom pronunciation rules (audio only or screen + audio), and instant speed control (`0.7x` to `2.0x`).
+- **Distraction-Free Reader:** Clean reading canvas with a live remaining read-time pill, reading progress bar, bottom text fade, smart auto-scroll that pauses when you scroll manually, screen wake lock while playing, a built-in sleep timer (`15m`, `30m`, `45m`, or end of chapter), responsive mobile header, and compact `⚙` / `Tt` popovers.
+- **Word-Level Sync:** Splits text into short sentence chunks, prefetches sequentially for smooth CPU and mobile playback, and aligns Kokoro word timestamps back to the original formatted text so numbers, quotes, and hyphenated words stay in sync.
+- **Voices, Blending & Pronunciation Rules:** Loads all voices from Kokoro-FastAPI (minimal English names by default, with optional IDs/grades and other languages in Settings), 1-click voice previews, 2-voice Kokoro blending, custom pronunciation rules with JSON import/export (audio only or screen + audio), and instant speed control (`0.7x` to `2.0x`).
 - **12 Themes & 10 Reading Fonts:** Warm, Black, Sepia, Light, Catppuccin (*Mocha*, *Macchiato*, *Frappé*, *Latte*), Dracula, Nord, and Gruvbox (*Dark*, *Light*), plus 10 reading fonts (*Inter, Lexend, Atkinson Hyperlegible, Source Sans, Literata, Lora, Merriweather, Newsreader, EB Garamond, JetBrains Mono*) with `Compact / Normal / Relaxed` spacing and `Narrow / Comfortable / Wide` page widths.
 - **Audio Cache & MP3 Export:** Saves synthesized audio in a 150 MB `IndexedDB` LRU cache for instant resume and replay, and exports any read as an `.mp3` with optional `.srt` or `.vtt` subtitles.
-- **Local Library & Editor:** Keeps up to 200 recent reads locally with automatic deduplication, a searchable library modal, and a built-in text editor/cleaner.
+- **Local Library & Editor:** Keeps up to 200 recent reads locally with automatic deduplication, overall book progress tracking for multi-chapter EPUBs, a searchable library modal, and a built-in text editor/cleaner.
 - **OS Media Controls:** Works with hardware media keys and Linux MPRIS via the browser `Media Session API`.
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org/) 20+
-- [Docker](https://docs.docker.com/get-docker/) (for running `Kokoro-FastAPI`)
+- [Docker](https://docs.docker.com/get-docker/)
+- [Node.js](https://nodejs.org/) 20+ *(only needed for local development without Docker)*
 
 ## Quick Start
 
-### 1. Start Kokoro-FastAPI (CPU default)
+### Option 1: One-Command Docker (Recommended)
+
+Starts both `Kokoro-FastAPI` (CPU) and **Kokoro Read** together without needing Node.js installed:
 
 ```bash
 docker compose up -d
 ```
 
-> Kokoro takes about 5 to 15 seconds on its first boot to load the model.
+Open **http://localhost:3001** in your browser. *(Kokoro takes about 5 to 15 seconds on its first boot to load the model.)*
 
-### 2. Install & Run Kokoro Read
+To stop both containers later:
 
 ```bash
+docker compose down
+```
+
+### Option 2: Local Development (Node.js 20+)
+
+```bash
+docker compose up -d kokoro-tts
 npm install
 npm run dev
 ```
 
 Open **http://localhost:5173** in your browser.
-
-### Production Mode (Single Process)
-
-```bash
-npm run build
-npm start
-```
-
-Serves both the API and built UI at **http://localhost:3001**.
 
 ### Android (Termux)
 
@@ -72,7 +72,7 @@ Once Docker has GPU access on your machine, stop the CPU container and start the
 
 ```bash
 docker compose down
-docker compose --profile gpu up -d kokoro-tts-gpu
+docker compose --profile gpu up -d --no-deps kokoro-tts-gpu kokoro-read
 ```
 
 - **Windows (NVIDIA):** Works out of the box with NVIDIA drivers and Docker Desktop (WSL 2 backend).
