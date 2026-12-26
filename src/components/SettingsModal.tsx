@@ -58,6 +58,17 @@ const PAUSE_PRESETS = [
   { id: 'long', label: 'Long', ms: 600 },
 ] as const;
 
+const KEYBOARD_SHORTCUTS = [
+  { keys: ['Space'], label: 'Play / Pause' },
+  { keys: ['←', '→'], label: 'Prev / Next sentence' },
+  { keys: ['[', ']'], label: 'Slower / Faster' },
+  { keys: ['B'], label: 'Save bookmark' },
+  { keys: ['F'], label: 'Immersive mode' },
+  { keys: ['Esc'], label: 'Close popup or mode' },
+  { keys: ['Ctrl+V'], label: 'Paste anywhere (Home)' },
+  { keys: ['Ctrl+↵'], label: 'Read aloud (Home)' },
+] as const;
+
 function closestPauseIndex(ms: number): number {
   let best = 0;
   let dist = Infinity;
@@ -929,6 +940,47 @@ export function SettingsModal({
                 </button>
               </div>
             )}
+          </section>
+
+          {/* Desktop Keyboard Shortcuts */}
+          <section
+            className="hidden space-y-2.5 border-t pt-4 sm:block"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <h3
+              className="text-xs font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Keyboard Shortcuts
+            </h3>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+              {KEYBOARD_SHORTCUTS.map((item) => (
+                <div
+                  key={item.label}
+                  className="flex items-center justify-between gap-2 rounded-lg px-2 py-1"
+                  style={{ backgroundColor: 'var(--bg-canvas)' }}
+                >
+                  <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+                    {item.label}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1">
+                    {item.keys.map((k) => (
+                      <kbd
+                        key={k}
+                        className="rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] font-medium"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-strong)',
+                          color: 'var(--text-ui)',
+                        }}
+                      >
+                        {k}
+                      </kbd>
+                    ))}
+                  </span>
+                </div>
+              ))}
+            </div>
           </section>
         </div>
       </div>
