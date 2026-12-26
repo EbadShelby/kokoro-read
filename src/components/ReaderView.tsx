@@ -85,6 +85,7 @@ export function ReaderView({
   );
 
   const [status, setStatus] = useState<PlaybackStatus>('idle');
+  const [endedChapterIndex, setEndedChapterIndex] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activePopover, setActivePopover] = useState<'settings' | 'typography' | null>(
     null,
@@ -230,6 +231,8 @@ export function ReaderView({
     wordElsRef.current = collected;
     lastHighlightedWordRef.current = -1;
     lastHighlightedChunkRef.current = -1;
+    setStatus('idle');
+    setEndedChapterIndex(null);
     setCurrentWordDisplay(initialWord);
     setErrorMsg(null);
     setIsFollowing(true);
@@ -245,6 +248,7 @@ export function ReaderView({
       callbacks: {
         onStatusChange: (nextStatus, err) => {
           setStatus(nextStatus);
+          setEndedChapterIndex(nextStatus === 'ended' ? chapterIndex : null);
           if (err) setErrorMsg(err);
           else if (nextStatus === 'playing' || nextStatus === 'buffering') {
             setErrorMsg(null);
@@ -277,15 +281,17 @@ export function ReaderView({
     const startChunk = engine.findChunkIndexForWord(initialWord);
     paintHighlights(initialWord, startChunk, true);
 
+    // Start playback immediately (NOT inside requestAnimationFrame, which browsers freeze in background tabs)
+    if (pendingAutoStartRef.current) {
+      pendingAutoStartRef.current = false;
+      void engine.play();
+    }
+
     const raf = requestAnimationFrame(() => {
       if (initialWord > 0) {
         scrollToWord(initialWord, 'instant');
       } else {
         scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'instant' });
-      }
-      if (pendingAutoStartRef.current) {
-        pendingAutoStartRef.current = false;
-        void engine.play();
       }
     });
 
@@ -447,12 +453,30 @@ export function ReaderView({
     return `${mins}:${String(secs).padStart(2, '0')}`;
   }, [sleepRemainingSec, sleepTimerMode]);
 
+  // Re-sync highlight and scroll position when returning from another window or app
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      const engine = engineRef.current;
+      if (!engine) return;
+      const wordIdx = engine.getCurrentWordIndex();
+      const chunkIdx = engine.getCurrentChunkIndex();
+      paintHighlights(wordIdx, chunkIdx, true);
+      if (autoScrollEnabledRef.current && isFollowingRef.current) {
+        scrollToWord(wordIdx, 'instant');
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [paintHighlights, scrollToWord]);
+
   // Auto-advance to the next chapter in multi-chapter EPUBs (unless sleep timer stops at chapter end)
   useEffect(() => {
-    if (status !== 'ended') return;
+    if (status !== 'ended' || endedChapterIndex !== chapterIndex) return;
 
     if (sleepTimerMode === 'chapter') {
       setSleepTimerMode('off');
+      setEndedChapterIndex(null);
       return;
     }
 
@@ -460,6 +484,7 @@ export function ReaderView({
       return;
     }
     const timer = setTimeout(() => {
+      setEndedChapterIndex(null);
       pendingAutoStartRef.current = true;
       setChapterIndex((prev) => {
         const next = Math.min(doc.chapters.length - 1, prev + 1);
@@ -471,6 +496,7 @@ export function ReaderView({
   }, [
     chapterIndex,
     doc.chapters.length,
+    endedChapterIndex,
     onProgressChange,
     prefs.autoAdvanceChapter,
     sleepTimerMode,
