@@ -68,9 +68,9 @@ Open **http://localhost:5173** in your browser.
 - **Anywhere with Tailscale (Free private HTTPS):** Install [Tailscale](https://tailscale.com/) on your computer and phone, then run `sudo tailscale serve --bg 3001` on your host machine to get a private `https://` URL that works over mobile data. Using HTTPS also enables **Screen Wake Lock** and lets you tap **Add to Home screen** in your mobile browser to launch Kokoro Read full-screen like a native app.
 - **Standalone on Android (Termux):** Want to run everything directly on a 64-bit (`arm64-v8a`) Android phone without a PC or Docker? See the community [Termux setup guide](docs/termux.md) (contributed by [@bi4key](https://github.com/bi4key)).
 
-## Optional GPU Setup
+## GPU Acceleration
 
-Once Docker has GPU access on your machine, stop the CPU container and start the GPU profile:
+Have an NVIDIA GPU or Apple Silicon Mac? GPU acceleration makes synthesis, paragraph seeking, and batch MP3 exports dramatically faster. Once Docker has GPU access on your machine, switch from the CPU container to the GPU profile:
 
 ```bash
 docker compose down
@@ -80,6 +80,8 @@ docker compose --profile gpu up -d --no-deps kokoro-tts-gpu kokoro-read
 - **Windows (NVIDIA):** Works out of the box with NVIDIA drivers and Docker Desktop (WSL 2 backend).
 - **Linux (NVIDIA):** Install `nvidia-container-toolkit`, then run `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`. *(On Fedora with SELinux enforcing, also run `sudo setsebool -P container_use_devices on` if GPU access is blocked.)*
 - **macOS (Apple Silicon):** Docker cannot pass Metal/MPS to Linux containers. Use the CPU container, or run `Kokoro-FastAPI` natively (`./start-gpu_mac.sh`) and keep `http://localhost:8880` in Settings.
+
+*(Laptop tip: run `docker compose down` when finished reading on battery so your dedicated GPU can go back to sleep.)*
 
 ## Keyboard Shortcuts (Reader)
 

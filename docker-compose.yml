@@ -29,8 +29,8 @@ services:
       - kokoro-tts
     restart: unless-stopped
 
-  # Optional NVIDIA GPU accelerated Kokoro service (requires nvidia-container-toolkit):
-  # Run: `docker compose down && docker compose --profile gpu up -d kokoro-tts-gpu kokoro-read`
+  # NVIDIA GPU accelerated Kokoro service (requires nvidia-container-toolkit):
+  # Run: `docker compose down && docker compose --profile gpu up -d --no-deps kokoro-tts-gpu kokoro-read`
   kokoro-tts-gpu:
     profiles: ["gpu"]
     image: ghcr.io/remsky/kokoro-fastapi-gpu:latest
