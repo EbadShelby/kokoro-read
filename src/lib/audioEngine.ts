@@ -9,6 +9,7 @@ import { requestTtsChunk } from './api';
 import {
   base64ToArrayBuffer,
   getCachedChunkAudio,
+  hasCachedChunkAudio,
   putCachedChunkAudio,
 } from './audioCache';
 import {
@@ -30,12 +31,55 @@ export interface AudioEngineCallbacks {
   onStatusChange: (status: PlaybackStatus, errorMessage?: string) => void;
   onWordChange: (globalWordIndex: number, chunkId: number) => void;
   onBufferStateChange?: (bufferingChunkId: number | null) => void;
+  onBufferedChange?: (bufferedEndWordIndex: number | null) => void;
 }
 
-const PREFETCH_MIN_CHUNKS = 4;
-const PREFETCH_MAX_CHUNKS = 8;
-const PREFETCH_TARGET_CHARS = 1200;
+// Tier 1 (Hot): immediate playback buffer kept in RAM + preloaded in standby <audio>
+const HOT_PREFETCH_MIN_CHUNKS = 4;
+const HOT_PREFETCH_MAX_CHUNKS = 8;
+const HOT_PREFETCH_TARGET_CHARS = 1200;
+
+// Tier 2 (Warm): YouTube-style bounded background runway saved straight to IndexedDB only
+export const WARM_PREFETCH_MAX_CHUNKS = 36;
+export const WARM_PREFETCH_TARGET_CHARS = 5500;
+const WARM_PREFETCH_DELAY_MS = 180;
+const RAM_CACHE_KEEP_BEHIND = 3;
 const VISUAL_LEAD_SECONDS = 0.025;
+
+/**
+ * Compute the furthest contiguous endWordIndex reachable from `fromChunkIndex`
+ * using chunks that are either cached or silent dividers.
+ */
+export function computeContiguousBufferedEndWord(
+  chunks: TextChunk[],
+  fromChunkIndex: number,
+  isChunkBuffered: (chunk: TextChunk) => boolean,
+  isChunkSilent: (chunk: TextChunk) => boolean,
+): number | null {
+  if (chunks.length === 0 || fromChunkIndex < 0 || fromChunkIndex >= chunks.length) {
+    return null;
+  }
+
+  let furthestWord: number | null = null;
+  for (let idx = fromChunkIndex; idx < chunks.length; idx++) {
+    const chunk = chunks[idx];
+    if (isChunkSilent(chunk)) {
+      if (furthestWord !== null) {
+        furthestWord = Math.max(furthestWord, chunk.endWordIndex);
+      }
+      continue;
+    }
+    if (!isChunkBuffered(chunk)) {
+      break;
+    }
+    furthestWord = chunk.endWordIndex;
+  }
+  return furthestWord;
+}
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function bufferToObjectUrl(audioBytes: ArrayBuffer, mimeType: string): string {
   const blob = new Blob([audioBytes], { type: mimeType });
@@ -69,16 +113,22 @@ export class KokoroAudioEngine {
   private preloadedSlotUrl: [string | null, string | null] = [null, null];
 
   private cache = new Map<string, CachedChunkAudio>();
+  private cacheChunkIndexByKey = new Map<string, number>();
+  private knownCachedChunkIds = new Set<number>();
   private inFlight = new Map<string, Promise<CachedChunkAudio>>();
+  private warmInFlight = new Map<string, Promise<void>>();
   private abortControllers = new Map<string, AbortController>();
 
   private status: PlaybackStatus = 'idle';
+  private disposed = false;
   private generation = 0;
   private prefetchRunId = 0;
+  private hydrateRunId = 0;
   private currentChunkIndex = 0;
   private currentWordIndex = 0;
   private currentEntry: CachedChunkAudio | null = null;
   private lastReportedWordIndex = -1;
+  private lastReportedBufferedWord: number | null | undefined = undefined;
 
   private rafId: number | null = null;
   private pauseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -120,6 +170,9 @@ export class KokoroAudioEngine {
       this.currentWordIndex = clamped;
       this.currentChunkIndex = this.findChunkIndexForWord(clamped);
     }
+
+    // Check IndexedDB for already-cached runway ahead of initial position
+    this.hydrateBufferedState(this.currentChunkIndex);
   }
 
   private get activePlayer(): HTMLAudioElement {
@@ -155,6 +208,10 @@ export class KokoroAudioEngine {
     return this.currentWordIndex;
   }
 
+  public getBufferedEndWordIndex(): number | null {
+    return this.lastReportedBufferedWord ?? null;
+  }
+
   public findChunkIndexForWord(wordIndex: number): number {
     const chunks = this.chapter.chunks;
     if (chunks.length === 0) return 0;
@@ -181,21 +238,38 @@ export class KokoroAudioEngine {
     this.paragraphPauseMs = Math.max(0, ms);
   }
 
+  private resetAudioConfigState(): void {
+    this.abortAllInFlight();
+    this.knownCachedChunkIds.clear();
+    this.stopPlayersOnly();
+    this.players[0].removeAttribute('src');
+    this.players[1].removeAttribute('src');
+    this.preloadedSlotUrl = [null, null];
+    for (const entry of this.cache.values()) {
+      URL.revokeObjectURL(entry.objectUrl);
+    }
+    this.cache.clear();
+    this.cacheChunkIndexByKey.clear();
+    this.currentEntry = null;
+    this.reportBufferedEnd(null, true);
+  }
+
   public setVoiceConfig(voiceSpec: string, kokoroBaseUrl: string): void {
     if (voiceSpec === this.voiceSpec && kokoroBaseUrl === this.kokoroBaseUrl) return;
     const wasPlaying = this.status === 'playing' || this.status === 'buffering';
     const resumeWord = this.currentWordIndex;
 
-    this.abortAllInFlight();
     this.voiceSpec = voiceSpec;
     this.kokoroBaseUrl = kokoroBaseUrl;
+    this.resetAudioConfigState();
 
     if (wasPlaying) {
       void this.playFromWord(resumeWord);
     } else {
-      this.stopPlayersOnly();
-      this.currentEntry = null;
-      this.setStatus('paused');
+      this.hydrateBufferedState(this.currentChunkIndex);
+      if (this.status !== 'idle') {
+        this.setStatus('paused');
+      }
     }
   }
 
@@ -205,15 +279,14 @@ export class KokoroAudioEngine {
     const wasPlaying = this.status === 'playing' || this.status === 'buffering';
     const resumeWord = this.currentWordIndex;
 
-    this.abortAllInFlight();
     this.pronunciationRules = rules;
     this.rulesSignature = nextSig;
+    this.resetAudioConfigState();
 
     if (wasPlaying) {
       void this.playFromWord(resumeWord);
     } else {
-      this.stopPlayersOnly();
-      this.currentEntry = null;
+      this.hydrateBufferedState(this.currentChunkIndex);
       if (this.status !== 'idle') {
         this.setStatus('paused');
       }
@@ -225,14 +298,13 @@ export class KokoroAudioEngine {
     const wasPlaying = this.status === 'playing' || this.status === 'buffering';
     const resumeWord = this.currentWordIndex;
 
-    this.abortAllInFlight();
     this.ignoreSymbols = enabled;
+    this.resetAudioConfigState();
 
     if (wasPlaying) {
       void this.playFromWord(resumeWord);
     } else {
-      this.stopPlayersOnly();
-      this.currentEntry = null;
+      this.hydrateBufferedState(this.currentChunkIndex);
       if (this.status !== 'idle') {
         this.setStatus('paused');
       }
@@ -334,6 +406,8 @@ export class KokoroAudioEngine {
     this.currentChunkIndex = chunkIdx;
     this.currentWordIndex = clampedWord;
     this.reportWord(clampedWord, chunkIdx, true);
+    this.recomputeBufferedEnd();
+    this.hydrateBufferedState(chunkIdx);
 
     await this.startChunk(chunkIdx, clampedWord, gen);
   }
@@ -354,6 +428,8 @@ export class KokoroAudioEngine {
     this.currentChunkIndex = chunkIdx;
     this.currentWordIndex = clampedWord;
     this.reportWord(clampedWord, chunkIdx, true);
+    this.recomputeBufferedEnd();
+    this.hydrateBufferedState(chunkIdx);
     if (this.status === 'playing' || this.status === 'buffering' || this.status === 'ended') {
       this.setStatus('paused');
     }
@@ -433,6 +509,8 @@ export class KokoroAudioEngine {
 
     if (gen !== this.generation) return;
     this.callbacks.onBufferStateChange?.(null);
+    this.pruneMemoryCache(chunkIndex);
+    this.recomputeBufferedEnd();
 
     // Start prefetching ahead immediately while the active audio element prepares to play
     this.prefetchAhead(chunkIndex + 1);
@@ -600,25 +678,128 @@ export class KokoroAudioEngine {
     this.callbacks.onWordChange(wordIndex, chunkIndex);
   }
 
+  private reportBufferedEnd(wordIndex: number | null, force: boolean): void {
+    if (!force && wordIndex === this.lastReportedBufferedWord) return;
+    this.lastReportedBufferedWord = wordIndex;
+    this.callbacks.onBufferedChange?.(wordIndex);
+  }
+
+  private recomputeBufferedEnd(): void {
+    const endWord = computeContiguousBufferedEndWord(
+      this.chapter.chunks,
+      this.currentChunkIndex,
+      (chunk) =>
+        this.knownCachedChunkIds.has(chunk.id) ||
+        this.cache.has(this.chunkKey(chunk.id)),
+      (chunk) =>
+        prepareChunkForTts(chunk, this.pronunciationRules, {
+          ignoreSymbols: this.ignoreSymbols,
+        }).isSilent,
+    );
+    this.reportBufferedEnd(endWord, false);
+  }
+
+  private hydrateBufferedState(fromChunkIndex: number): void {
+    const runId = ++this.hydrateRunId;
+    const voiceAtStart = this.voiceSpec;
+    const rulesAtStart = this.rulesSignature;
+    const ignoreAtStart = this.ignoreSymbols;
+
+    void (async () => {
+      const maxEnd = Math.min(
+        this.chapter.chunks.length - 1,
+        fromChunkIndex + WARM_PREFETCH_MAX_CHUNKS,
+      );
+      for (let idx = fromChunkIndex; idx <= maxEnd; idx++) {
+        if (
+          this.disposed ||
+          runId !== this.hydrateRunId ||
+          voiceAtStart !== this.voiceSpec ||
+          rulesAtStart !== this.rulesSignature ||
+          ignoreAtStart !== this.ignoreSymbols
+        ) {
+          return;
+        }
+        const chunk = this.chapter.chunks[idx];
+        if (!chunk) break;
+        if (
+          this.knownCachedChunkIds.has(chunk.id) ||
+          this.cache.has(this.chunkKey(chunk.id))
+        ) {
+          continue;
+        }
+        const prepared = prepareChunkForTts(chunk, this.pronunciationRules, {
+          ignoreSymbols: this.ignoreSymbols,
+        });
+        if (prepared.isSilent) continue;
+
+        const exists = await hasCachedChunkAudio(prepared.ttsText, voiceAtStart);
+        if (
+          this.disposed ||
+          runId !== this.hydrateRunId ||
+          voiceAtStart !== this.voiceSpec ||
+          rulesAtStart !== this.rulesSignature ||
+          ignoreAtStart !== this.ignoreSymbols
+        ) {
+          return;
+        }
+        if (!exists) break;
+        this.knownCachedChunkIds.add(chunk.id);
+        this.recomputeBufferedEnd();
+      }
+      if (!this.disposed && runId === this.hydrateRunId) {
+        this.recomputeBufferedEnd();
+      }
+    })();
+  }
+
+  private pruneMemoryCache(activeChunkIndex: number): void {
+    const minKeep = activeChunkIndex - RAM_CACHE_KEEP_BEHIND;
+    const maxKeep = activeChunkIndex + HOT_PREFETCH_MAX_CHUNKS + 2;
+    const inUseUrls = new Set<string>(
+      [
+        this.players[0].src,
+        this.players[1].src,
+        this.preloadedSlotUrl[0],
+        this.preloadedSlotUrl[1],
+        this.currentEntry?.objectUrl,
+      ].filter((u): u is string => Boolean(u)),
+    );
+
+    for (const [key, entry] of this.cache.entries()) {
+      const idx = this.cacheChunkIndexByKey.get(key);
+      if (idx === undefined) continue;
+      if (idx < minKeep || idx > maxKeep) {
+        if (inUseUrls.has(entry.objectUrl)) continue;
+        URL.revokeObjectURL(entry.objectUrl);
+        this.cache.delete(key);
+        this.cacheChunkIndexByKey.delete(key);
+      }
+    }
+  }
+
   private prefetchAhead(startChunkIndex: number): void {
     const runId = ++this.prefetchRunId;
     const gen = this.generation;
 
-    // Fetch sequentially (N+1 -> N+2 -> ...) so the immediate next chunk always gets
-    // 100% CPU priority while building a ~1,200-char (4 to 8 chunk) buffer for smooth
-    // playback across fast dialogue bursts and occasional CPU/Wi-Fi spikes.
+    // Two-tier sequential prefetch:
+    // Tier 1 (Hot): 4–8 chunks (~1,200 chars) into RAM + standby <audio> at full priority.
+    // Tier 2 (Warm): YouTube-style bounded runway (up to ~36 chunks / ~5,500 chars) saved
+    // straight to IndexedDB without holding ObjectURLs in RAM, paced gently so seeks stay snappy.
     void (async () => {
-      const maxEnd = Math.min(
+      const hotMaxEnd = Math.min(
         this.chapter.chunks.length - 1,
-        startChunkIndex + PREFETCH_MAX_CHUNKS - 1,
+        startChunkIndex + HOT_PREFETCH_MAX_CHUNKS - 1,
       );
 
-      let fetchedCount = 0;
-      let bufferedChars = 0;
+      let hotFetchedCount = 0;
+      let totalBufferedChars = 0;
       let preloadedNextSpoken = false;
+      let warmStartIdx = hotMaxEnd + 1;
 
-      for (let idx = startChunkIndex; idx <= maxEnd; idx++) {
-        if (runId !== this.prefetchRunId || gen !== this.generation) return;
+      // --- Tier 1: Hot playback buffer (RAM + standby player) ---
+      for (let idx = startChunkIndex; idx <= hotMaxEnd; idx++) {
+        if (this.disposed || runId !== this.prefetchRunId || gen !== this.generation) return;
         const chunk = this.chapter.chunks[idx];
         if (!chunk) continue;
 
@@ -628,18 +809,19 @@ export class KokoroAudioEngine {
         if (prepared.isSilent) continue;
 
         if (
-          fetchedCount >= PREFETCH_MIN_CHUNKS &&
-          bufferedChars >= PREFETCH_TARGET_CHARS
+          hotFetchedCount >= HOT_PREFETCH_MIN_CHUNKS &&
+          totalBufferedChars >= HOT_PREFETCH_TARGET_CHARS
         ) {
+          warmStartIdx = idx;
           break;
         }
 
         try {
-          const entry = await this.ensureChunkAudio(chunk);
-          if (runId !== this.prefetchRunId || gen !== this.generation) return;
+          const entry = await this.ensureChunkAudio(chunk, idx);
+          if (this.disposed || runId !== this.prefetchRunId || gen !== this.generation) return;
 
-          fetchedCount++;
-          bufferedChars += prepared.ttsText.length;
+          hotFetchedCount++;
+          totalBufferedChars += prepared.ttsText.length;
 
           // Preload the first upcoming spoken chunk into standby <audio> for gapless handoff
           if (
@@ -657,25 +839,155 @@ export class KokoroAudioEngine {
           }
         } catch {
           // Prefetch errors will surface only if playback actually reaches this chunk
-          if (runId !== this.prefetchRunId || gen !== this.generation) return;
+          if (this.disposed || runId !== this.prefetchRunId || gen !== this.generation) return;
+          return;
+        }
+      }
+
+      // --- Tier 2: Warm IndexedDB-only runway ---
+      const warmMaxEnd = Math.min(
+        this.chapter.chunks.length - 1,
+        startChunkIndex + WARM_PREFETCH_MAX_CHUNKS - 1,
+      );
+
+      for (let idx = warmStartIdx; idx <= warmMaxEnd; idx++) {
+        if (this.disposed || runId !== this.prefetchRunId || gen !== this.generation) return;
+        if (totalBufferedChars >= WARM_PREFETCH_TARGET_CHARS) break;
+
+        const chunk = this.chapter.chunks[idx];
+        if (!chunk) continue;
+
+        const prepared = prepareChunkForTts(chunk, this.pronunciationRules, {
+          ignoreSymbols: this.ignoreSymbols,
+        });
+        if (prepared.isSilent) continue;
+
+        const key = this.chunkKey(chunk.id);
+        if (this.knownCachedChunkIds.has(chunk.id) || this.cache.has(key)) {
+          totalBufferedChars += prepared.ttsText.length;
+          continue;
+        }
+
+        try {
+          const freshlySynthesized = await this.warmCacheChunkToDisk(chunk);
+          if (this.disposed || runId !== this.prefetchRunId || gen !== this.generation) return;
+          totalBufferedChars += prepared.ttsText.length;
+
+          if (freshlySynthesized) {
+            await waitMs(WARM_PREFETCH_DELAY_MS);
+          }
+        } catch {
+          // Stop warm prefetching on network/server failure so we don't spam retries
+          return;
         }
       }
     })();
   }
 
-  private ensureChunkAudio(chunk: TextChunk): Promise<CachedChunkAudio> {
+  private warmCacheChunkToDisk(chunk: TextChunk): Promise<boolean> {
+    const key = this.chunkKey(chunk.id);
+    if (this.knownCachedChunkIds.has(chunk.id) || this.cache.has(key)) {
+      return Promise.resolve(false);
+    }
+
+    const existingWarm = this.warmInFlight.get(key);
+    if (existingWarm) {
+      return existingWarm.then(() => false);
+    }
+
+    const prepared = prepareChunkForTts(chunk, this.pronunciationRules, {
+      ignoreSymbols: this.ignoreSymbols,
+    });
+    if (prepared.isSilent) return Promise.resolve(false);
+
+    const voiceAtStart = this.voiceSpec;
+    const rulesAtStart = this.rulesSignature;
+    const ignoreAtStart = this.ignoreSymbols;
+
+    const controller = new AbortController();
+    const abortKey = `warm:${key}`;
+    this.abortControllers.set(abortKey, controller);
+
+    let freshlySynthesized = false;
+    const promise = (async (): Promise<void> => {
+      const alreadyStored = await hasCachedChunkAudio(prepared.ttsText, voiceAtStart);
+      if (controller.signal.aborted || this.disposed) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      if (alreadyStored) {
+        if (
+          voiceAtStart === this.voiceSpec &&
+          rulesAtStart === this.rulesSignature &&
+          ignoreAtStart === this.ignoreSymbols
+        ) {
+          this.knownCachedChunkIds.add(chunk.id);
+          this.recomputeBufferedEnd();
+        }
+        return;
+      }
+
+      const res = await requestTtsChunk(
+        {
+          text: prepared.ttsText,
+          voice: voiceAtStart,
+          speed: 1.0,
+          format: 'mp3',
+        },
+        this.kokoroBaseUrl,
+        controller.signal,
+      );
+
+      if (controller.signal.aborted || this.disposed) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+
+      const audioBytes = base64ToArrayBuffer(res.audioBase64);
+      await putCachedChunkAudio(prepared.ttsText, voiceAtStart, {
+        audioBytes,
+        mimeType: res.mimeType,
+        timestamps: res.timestamps,
+        timingSource: res.timingSource,
+      });
+      freshlySynthesized = true;
+
+      if (
+        !this.disposed &&
+        voiceAtStart === this.voiceSpec &&
+        rulesAtStart === this.rulesSignature &&
+        ignoreAtStart === this.ignoreSymbols
+      ) {
+        this.knownCachedChunkIds.add(chunk.id);
+        this.recomputeBufferedEnd();
+      }
+    })().finally(() => {
+      this.warmInFlight.delete(key);
+      this.abortControllers.delete(abortKey);
+    });
+
+    this.warmInFlight.set(key, promise);
+    return promise.then(() => freshlySynthesized);
+  }
+
+  private ensureChunkAudio(chunk: TextChunk, knownChunkIndex?: number): Promise<CachedChunkAudio> {
     const key = this.chunkKey(chunk.id);
     const cached = this.cache.get(key);
-    if (cached) return Promise.resolve(cached);
+    if (cached) {
+      this.knownCachedChunkIds.add(chunk.id);
+      return Promise.resolve(cached);
+    }
 
     const existing = this.inFlight.get(key);
     if (existing) return existing;
 
+    const chunkIdx = knownChunkIndex ?? this.findChunkIndexForWord(chunk.startWordIndex);
     const controller = new AbortController();
     this.abortControllers.set(key, controller);
     const prepared = prepareChunkForTts(chunk, this.pronunciationRules, {
       ignoreSymbols: this.ignoreSymbols,
     });
+    const voiceAtStart = this.voiceSpec;
+    const rulesAtStart = this.rulesSignature;
+    const ignoreAtStart = this.ignoreSymbols;
 
     const buildEntry = (
       audioBytes: ArrayBuffer,
@@ -704,9 +1016,40 @@ export class KokoroAudioEngine {
       };
     };
 
+    const storeMemoryEntry = (entry: CachedChunkAudio): CachedChunkAudio => {
+      if (this.disposed) {
+        URL.revokeObjectURL(entry.objectUrl);
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      this.cache.set(key, entry);
+      this.cacheChunkIndexByKey.set(key, chunkIdx);
+      if (
+        voiceAtStart === this.voiceSpec &&
+        rulesAtStart === this.rulesSignature &&
+        ignoreAtStart === this.ignoreSymbols
+      ) {
+        this.knownCachedChunkIds.add(chunk.id);
+        this.recomputeBufferedEnd();
+      }
+      return entry;
+    };
+
     const promise = (async (): Promise<CachedChunkAudio> => {
+      // If Tier 2 is already fetching this exact chunk to IndexedDB, reuse it
+      const pendingWarm = this.warmInFlight.get(key);
+      if (pendingWarm) {
+        try {
+          await pendingWarm;
+        } catch {
+          // Fall through cleanly if warm fetch aborted or failed
+        }
+        if (controller.signal.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+      }
+
       // 1. Check persistent IndexedDB cache first (instant 0ms hit)
-      const persisted = await getCachedChunkAudio(prepared.ttsText, this.voiceSpec);
+      const persisted = await getCachedChunkAudio(prepared.ttsText, voiceAtStart);
       if (persisted) {
         if (controller.signal.aborted) {
           throw new DOMException('Aborted', 'AbortError');
@@ -717,15 +1060,14 @@ export class KokoroAudioEngine {
           persisted.timestamps,
           persisted.timingSource,
         );
-        this.cache.set(key, entry);
-        return entry;
+        return storeMemoryEntry(entry);
       }
 
       // 2. Synthesize via Kokoro-FastAPI and persist into IndexedDB LRU cache
       const res = await requestTtsChunk(
         {
           text: prepared.ttsText,
-          voice: this.voiceSpec,
+          voice: voiceAtStart,
           speed: 1.0,
           format: 'mp3',
         },
@@ -734,7 +1076,7 @@ export class KokoroAudioEngine {
       );
 
       const audioBytes = base64ToArrayBuffer(res.audioBase64);
-      void putCachedChunkAudio(prepared.ttsText, this.voiceSpec, {
+      void putCachedChunkAudio(prepared.ttsText, voiceAtStart, {
         audioBytes,
         mimeType: res.mimeType,
         timestamps: res.timestamps,
@@ -747,8 +1089,7 @@ export class KokoroAudioEngine {
         res.timestamps,
         res.timingSource,
       );
-      this.cache.set(key, entry);
-      return entry;
+      return storeMemoryEntry(entry);
     })().finally(() => {
       this.inFlight.delete(key);
       this.abortControllers.delete(key);
@@ -760,15 +1101,22 @@ export class KokoroAudioEngine {
 
   private abortNonEssentialPrefetches(targetChunkIdx: number): void {
     const keepKeys = new Set<string>();
-    for (let i = targetChunkIdx; i <= targetChunkIdx + PREFETCH_MAX_CHUNKS; i++) {
+    for (let i = targetChunkIdx; i <= targetChunkIdx + HOT_PREFETCH_MAX_CHUNKS; i++) {
       const c = this.chapter.chunks[i];
-      if (c) keepKeys.add(this.chunkKey(c.id));
+      if (c) {
+        const k = this.chunkKey(c.id);
+        keepKeys.add(k);
+        keepKeys.add(`warm:${k}`);
+      }
     }
     for (const [key, ctrl] of this.abortControllers.entries()) {
       if (!keepKeys.has(key)) {
         ctrl.abort();
         this.abortControllers.delete(key);
         this.inFlight.delete(key);
+        if (key.startsWith('warm:')) {
+          this.warmInFlight.delete(key.slice(5));
+        }
       }
     }
   }
@@ -779,6 +1127,7 @@ export class KokoroAudioEngine {
     }
     this.abortControllers.clear();
     this.inFlight.clear();
+    this.warmInFlight.clear();
   }
 
   private stopPlayersOnly(): void {
@@ -801,16 +1150,21 @@ export class KokoroAudioEngine {
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.generation++;
     this.prefetchRunId++;
+    this.hydrateRunId++;
     this.clearTimersAndRaf();
     this.abortAllInFlight();
     this.stopPlayersOnly();
     this.players[0].removeAttribute('src');
     this.players[1].removeAttribute('src');
+    this.preloadedSlotUrl = [null, null];
     for (const entry of this.cache.values()) {
       URL.revokeObjectURL(entry.objectUrl);
     }
     this.cache.clear();
+    this.cacheChunkIndexByKey.clear();
+    this.knownCachedChunkIds.clear();
   }
 }

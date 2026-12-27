@@ -7,6 +7,11 @@ const AUDIO_STORE = 'chunks';
 // Cap persistent audio cache at 150 MB; evict LRU down to 135 MB when exceeded
 export const AUDIO_CACHE_MAX_BYTES = 150 * 1024 * 1024;
 const AUDIO_CACHE_TARGET_BYTES = 135 * 1024 * 1024;
+const PRUNE_EVERY_WRITES = 16;
+const PRUNE_EVERY_BYTES = 2 * 1024 * 1024;
+
+let writesSincePrune = 0;
+let bytesWrittenSincePrune = 0;
 
 export interface CachedAudioPayload {
   audioBytes: ArrayBuffer;
@@ -207,7 +212,16 @@ export async function putCachedChunkAudio(
       tx.onerror = () => reject(tx.error);
     });
 
-    await pruneAudioCacheIfNeeded(db);
+    writesSincePrune++;
+    bytesWrittenSincePrune += record.byteLength;
+    if (
+      writesSincePrune >= PRUNE_EVERY_WRITES ||
+      bytesWrittenSincePrune >= PRUNE_EVERY_BYTES
+    ) {
+      writesSincePrune = 0;
+      bytesWrittenSincePrune = 0;
+      await pruneAudioCacheIfNeeded(db);
+    }
   } catch {
     // Ignore quota or private browsing errors
   }
@@ -241,6 +255,8 @@ export async function getAudioCacheStats(): Promise<AudioCacheStats> {
 }
 
 export async function clearAudioCache(): Promise<void> {
+  writesSincePrune = 0;
+  bytesWrittenSincePrune = 0;
   try {
     const db = await openAudioDb();
     await new Promise<void>((resolve, reject) => {

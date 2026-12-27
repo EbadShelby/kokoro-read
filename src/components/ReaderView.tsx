@@ -109,6 +109,7 @@ export function ReaderView({
   const [currentWordDisplay, setCurrentWordDisplay] = useState<number>(
     chapterIndex === doc.currentChapterIndex ? doc.currentWordIndex : 0,
   );
+  const [bufferedEndWord, setBufferedEndWord] = useState<number | null>(null);
   const [isFollowing, setIsFollowing] = useState(true);
 
   const engineRef = useRef<KokoroAudioEngine | null>(null);
@@ -265,6 +266,7 @@ export function ReaderView({
     setStatus('idle');
     setEndedChapterIndex(null);
     setCurrentWordDisplay(initialWord);
+    setBufferedEndWord(null);
     setErrorMsg(null);
     setIsFollowing(true);
 
@@ -303,6 +305,9 @@ export function ReaderView({
           saveTimeoutRef.current = setTimeout(() => {
             onProgressChange(chapterIndex, wordIdx);
           }, 900);
+        },
+        onBufferedChange: (bufferedWordIdx) => {
+          setBufferedEndWord(bufferedWordIdx);
         },
       },
     });
@@ -705,7 +710,25 @@ export function ReaderView({
         : 0
       : status === 'ended'
         ? 100
-        : Math.min(100, Math.round((currentWordDisplay / (chapter.totalWords - 1)) * 100));
+        : Math.min(
+            100,
+            Number(((currentWordDisplay / (chapter.totalWords - 1)) * 100).toFixed(2)),
+          );
+  const bufferedPct =
+    status === 'ended'
+      ? 100
+      : bufferedEndWord === null
+        ? progressPct
+        : chapter.totalWords <= 1
+          ? 100
+          : Math.min(
+              100,
+              Math.max(
+                progressPct,
+                Number(((bufferedEndWord / (chapter.totalWords - 1)) * 100).toFixed(2)),
+              ),
+            );
+  const bufferedAheadPct = Math.max(0, Number((bufferedPct - progressPct).toFixed(2)));
   const isPlaying = status === 'playing';
   const isBuffering = status === 'buffering';
 
@@ -764,15 +787,24 @@ export function ReaderView({
         if (activePopover) setActivePopover(null);
       }}
     >
-      {/* Hairline top progress bar in Immersive Mode */}
+      {/* Hairline top progress & buffered audio runway in Immersive Mode */}
       {immersive && (
         <div className="pointer-events-none fixed inset-x-0 top-0 z-30 h-[2px] bg-transparent">
           <div
-            className="h-full transition-[width] duration-300 ease-out"
+            className="absolute inset-y-0 transition-[left,width,opacity] duration-300 ease-out"
+            style={{
+              left: `${progressPct}%`,
+              width: `${bufferedAheadPct}%`,
+              backgroundColor: 'var(--text-muted)',
+              opacity: bufferedAheadPct > 0 ? 0.36 : 0,
+            }}
+          />
+          <div
+            className="absolute inset-y-0 left-0 transition-[width,opacity] duration-300 ease-out"
             style={{
               width: `${progressPct}%`,
               backgroundColor: 'var(--accent)',
-              opacity: progressPct > 0 ? 0.75 : 0,
+              opacity: progressPct > 0 ? 0.8 : 0,
             }}
           />
         </div>
@@ -1003,14 +1035,23 @@ export function ReaderView({
           </div>
         )}
 
-        {/* Hairline reading progress indicator */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-transparent">
+        {/* Reading progress bar with YouTube-style buffered audio runway */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-transparent">
           <div
-            className="h-full transition-[width] duration-300 ease-out"
+            className="absolute inset-y-0 transition-[left,width,opacity] duration-300 ease-out"
+            style={{
+              left: `${progressPct}%`,
+              width: `${bufferedAheadPct}%`,
+              backgroundColor: 'var(--text-muted)',
+              opacity: bufferedAheadPct > 0 ? 0.38 : 0,
+            }}
+          />
+          <div
+            className="absolute inset-y-0 left-0 transition-[width,opacity] duration-300 ease-out"
             style={{
               width: `${progressPct}%`,
               backgroundColor: 'var(--accent)',
-              opacity: progressPct > 0 ? 0.75 : 0,
+              opacity: progressPct > 0 ? 0.85 : 0,
             }}
           />
         </div>
