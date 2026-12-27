@@ -167,4 +167,22 @@ describe('pronunciation rules & alignment projection', () => {
     const untouched = prepareChunkForTts(rawChunk, [], { ignoreSymbols: false });
     expect(untouched.ttsText).toBe('======== STATUS ========');
   });
+
+  it('normalizes stretched sounds and shouts without breaking ranks, Roman numerals, or normal words', () => {
+    const doc = createDocumentFromPaste(
+      '"AHHHHH!" "ahhhhhh!" "Ahhhh!" haaaa NOOOOO!!! waaaait goooood stoooop hmmmm shhhhh',
+    );
+    const prepared = prepareChunkForTts(doc.chapters[0].chunks[0], []);
+    expect(prepared.ttsText).toBe(
+      '"Ah!" "ah!" "Ah!" ha No! wait good stop hmm shh',
+    );
+
+    const safeDoc = createDocumentFromPaste(
+      'King Henry III reached SSS rank and did not stoop to good sleep.',
+    );
+    const safePrepared = prepareChunkForTts(safeDoc.chapters[0].chunks[0], []);
+    expect(safePrepared.ttsText).toBe(
+      'King Henry III reached SSS rank and did not stoop to good sleep.',
+    );
+  });
 });

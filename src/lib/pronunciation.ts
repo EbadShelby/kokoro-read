@@ -48,6 +48,159 @@ const HAS_DIGIT_RE = /\d/;
 const DECORATIVE_UNICODE_RE =
   /[\u2500-\u257F\u2580-\u259F\u25A0-\u25FF\u2600-\u26FF\u2700-\u27BF【】《》「」『』〔〕〈〉〖〗\[\]{}]/gu;
 
+const PROTECTED_REPEATED_TOKENS = new Set([
+  'iii',
+  'viii',
+  'xiii',
+  'xviii',
+  'xxiii',
+  'www',
+  'ieee',
+  'aaa',
+  'bbb',
+  'ccc',
+  'sss',
+  'zzz',
+]);
+
+// Common stretched exclamations / vocal sounds where 2+ repeated letters cause
+// Kokoro / espeak-ng to spell them out letter-by-letter ("a, h, h, h, h").
+const STRETCHED_INTERJECTIONS: Array<[RegExp, string]> = [
+  [/^a+h+$/i, 'ah'],
+  [/^h+a+$/i, 'ha'],
+  [/^o+h+$/i, 'oh'],
+  [/^u+h+$/i, 'uh'],
+  [/^u+m+$/i, 'um'],
+  [/^e+h+$/i, 'eh'],
+  [/^h+m+$/i, 'hmm'],
+  [/^s+h+$/i, 'shh'],
+  [/^u+g+h+$/i, 'ugh'],
+  [/^a+r+g+h+$/i, 'argh'],
+  [/^g+r+$/i, 'grr'],
+  [/^b+r+$/i, 'brr'],
+  [/^o+w+$/i, 'ow'],
+  [/^a+w+$/i, 'aw'],
+  [/^e+w+$/i, 'ew'],
+  [/^w+a+h+$/i, 'wah'],
+  [/^g+a+h+$/i, 'gah'],
+  [/^g+u+h+$/i, 'guh'],
+  [/^k+y+a+h*$/i, 'kya'],
+  [/^n+o+$/i, 'no'],
+  [/^s+o+$/i, 'so'],
+  [/^w+h+o+a+$/i, 'whoa'],
+  [/^w+o+w+$/i, 'wow'],
+  [/^h+e+y+$/i, 'hey'],
+  [/^y+a+y+$/i, 'yay'],
+  [/^y+e+a+h+$/i, 'yeah'],
+  [/^y+e+s+$/i, 'yes'],
+  [/^w+h+y+$/i, 'why'],
+];
+
+// Double-vowel/consonant stems that should collapse 3+ repeats down to 2 letters (e.g. "goooood" -> "good")
+const DOUBLE_LETTER_WORDS = new Set([
+  'good',
+  'cool',
+  'boom',
+  'soon',
+  'look',
+  'room',
+  'doom',
+  'food',
+  'mood',
+  'fool',
+  'pool',
+  'tool',
+  'too',
+  'boo',
+  'woo',
+  'zoo',
+  'oof',
+  'oops',
+  'see',
+  'free',
+  'tree',
+  'sleep',
+  'keep',
+  'need',
+  'feel',
+  'deep',
+  'sweet',
+  'well',
+  'hell',
+  'kill',
+  'still',
+  'all',
+  'really',
+  'sorry',
+  'happy',
+  'funny',
+  'boss',
+  'miss',
+  'kiss',
+  'less',
+  'off',
+  'hmm',
+  'shh',
+  'grr',
+  'brr',
+]);
+
+function preserveSentenceCase(original: string, normalizedLower: string): string {
+  // Never output ALL-CAPS for stretched words, otherwise G2P spells them as acronyms ("A H H")
+  const first = original[0];
+  if (first && first === first.toUpperCase() && first !== first.toLowerCase()) {
+    return normalizedLower[0].toUpperCase() + normalizedLower.slice(1);
+  }
+  return normalizedLower;
+}
+
+/**
+ * Normalizes stretched vocalizations & shouts (e.g. "ahhhhhh!", "AHHHHH!", "haaaa",
+ * "nooooo!", "waaaait!") into natural spoken forms so Kokoro reads them smoothly
+ * instead of spelling them out letter-by-letter ("a, h, h, h, h").
+ */
+export function normalizeElongatedWord(token: string): string {
+  const match = token.match(/^([^a-zA-Z]*)([a-zA-Z]+)([^a-zA-Z]*)$/);
+  if (!match) return token;
+
+  const [, leading, core, trailing] = match;
+  // Collapse excessive exclamation/question marks for cleaner prosody ("!!!" -> "!")
+  const cleanTrailing = trailing.replace(/!{2,}/g, '!').replace(/\?{2,}/g, '?');
+  const lower = core.toLowerCase();
+
+  if (PROTECTED_REPEATED_TOKENS.has(lower)) {
+    return `${leading}${core}${cleanTrailing}`;
+  }
+
+  // Laughs like "haaaahaaa" or "HAHAHAAAA"
+  if (/^(h+a+){2,}$/i.test(lower) && /([a-z])\1{1,}/i.test(lower)) {
+    const haCount = Math.min(3, (lower.match(/h+a+/g) || []).length);
+    const laugh = 'ha'.repeat(Math.max(2, haCount));
+    return `${leading}${preserveSentenceCase(core, laugh)}${cleanTrailing}`;
+  }
+
+  // Known stretched interjections (length >= 3 with at least one repeated letter, e.g. "ahh", "AHHHH", "haaaa", "nooo")
+  if (lower.length >= 3 && /([a-z])\1/i.test(lower)) {
+    for (const [re, spoken] of STRETCHED_INTERJECTIONS) {
+      if (re.test(lower)) {
+        return `${leading}${preserveSentenceCase(core, spoken)}${cleanTrailing}`;
+      }
+    }
+  }
+
+  // General words with 3+ identical consecutive letters ("waaaait!", "STOOOOP!", "goooood", "ruuuun")
+  if (/([a-z])\1{2,}/i.test(lower)) {
+    const collapsedToTwo = lower.replace(/([a-z])\1{2,}/g, '$1$1');
+    const collapsedToOne = lower.replace(/([a-z])\1{2,}/g, '$1');
+    const chosen = DOUBLE_LETTER_WORDS.has(collapsedToTwo)
+      ? collapsedToTwo
+      : collapsedToOne;
+    return `${leading}${preserveSentenceCase(core, chosen)}${cleanTrailing}`;
+  }
+
+  return `${leading}${core}${cleanTrailing}`;
+}
+
 /**
  * Strips decorative symbols (status window dividers like ===, ---, ***, ~~~,
  * box borders, vertical pipes, stray asterisks/underscores) while keeping
@@ -118,7 +271,12 @@ export function cleanTokenForSpeech(
     .trim();
 
   if (!s || !HAS_ALNUM_RE.test(s)) return '';
-  return s;
+
+  // Normalize stretched shouts & sounds ("ahhhhhh!", "AHHHHH", "haaaa", "nooooo!")
+  return s
+    .split(/\s+/)
+    .map((part) => normalizeElongatedWord(part))
+    .join(' ');
 }
 
 function splitEdgePunctuation(raw: string): TokenEdgeParts {
