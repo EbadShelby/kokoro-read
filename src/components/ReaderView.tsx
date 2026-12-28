@@ -33,7 +33,11 @@ import { buildVoiceSpec } from '../lib/storage';
 import { BookmarksPopover } from './BookmarksPopover';
 import { EditChapterModal } from './EditChapterModal';
 import { ExportModal } from './ExportModal';
-import { SettingsPopover, type SleepTimerMode } from './SettingsPopover';
+import {
+  MAX_SLEEP_MINUTES,
+  SettingsPopover,
+  type SleepTimerMode,
+} from './SettingsPopover';
 import { TypographyPopover } from './TypographyPopover';
 
 interface ReaderViewProps {
@@ -103,8 +107,12 @@ export function ReaderView({
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [showManualPasteBox, setShowManualPasteBox] = useState(false);
-  const [sleepTimerMode, setSleepTimerMode] = useState<SleepTimerMode>('off');
-  const [sleepEndsAt, setSleepEndsAt] = useState<number | null>(null);
+  const [sleepTimer, setSleepTimer] = useState<{
+    mode: SleepTimerMode;
+    endsAt: number | null;
+  }>({ mode: 'off', endsAt: null });
+  const sleepTimerMode = sleepTimer.mode;
+  const sleepEndsAt = sleepTimer.endsAt;
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
   const [currentWordDisplay, setCurrentWordDisplay] = useState<number>(
     chapterIndex === doc.currentChapterIndex ? doc.currentWordIndex : 0,
@@ -462,8 +470,7 @@ export function ReaderView({
       setSleepRemainingSec(remaining);
       if (remaining <= 0) {
         engineRef.current?.pause();
-        setSleepTimerMode('off');
-        setSleepEndsAt(null);
+        setSleepTimer({ mode: 'off', endsAt: null });
       }
     };
 
@@ -472,21 +479,57 @@ export function ReaderView({
     return () => clearInterval(interval);
   }, [sleepEndsAt]);
 
-  const handleSleepTimerChange = useCallback((mode: SleepTimerMode) => {
-    setSleepTimerMode(mode);
-    if (mode === '15' || mode === '30' || mode === '45') {
-      const mins = Number(mode);
-      setSleepEndsAt(Date.now() + mins * 60 * 1000);
-    } else {
-      setSleepEndsAt(null);
-    }
+  const handleSleepTimerChange = useCallback(
+    (mode: Exclude<SleepTimerMode, 'custom'>) => {
+      if (mode === '15' || mode === '30' || mode === '60') {
+        const mins = Number(mode);
+        setSleepTimer({ mode, endsAt: Date.now() + mins * 60 * 1000 });
+      } else {
+        setSleepTimer({ mode, endsAt: null });
+      }
+    },
+    [],
+  );
+
+  const handleAdjustSleepTimer = useCallback((deltaMinutes: number) => {
+    setSleepTimer((prev) => {
+      const now = Date.now();
+      const currentRemainingMs =
+        prev.endsAt !== null && prev.endsAt > now ? prev.endsAt - now : 0;
+
+      if (deltaMinutes < 0 && currentRemainingMs === 0) {
+        return { mode: 'off', endsAt: null };
+      }
+
+      const nextRemainingMs = currentRemainingMs + deltaMinutes * 60 * 1000;
+      if (nextRemainingMs < 60 * 1000) {
+        return { mode: 'off', endsAt: null };
+      }
+
+      const clampedMs = Math.min(MAX_SLEEP_MINUTES * 60 * 1000, nextRemainingMs);
+      const roundedMins = Math.round(clampedMs / 60_000);
+      const mode: SleepTimerMode =
+        roundedMins === 15
+          ? '15'
+          : roundedMins === 30
+            ? '30'
+            : roundedMins === 60
+              ? '60'
+              : 'custom';
+
+      return { mode, endsAt: now + clampedMs };
+    });
   }, []);
 
   const sleepRemainingLabel = useMemo(() => {
     if (sleepTimerMode === 'chapter') return 'End of chapter';
     if (sleepRemainingSec === null) return null;
-    const mins = Math.floor(sleepRemainingSec / 60);
+    const hrs = Math.floor(sleepRemainingSec / 3600);
+    const mins = Math.floor((sleepRemainingSec % 3600) / 60);
     const secs = sleepRemainingSec % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
     return `${mins}:${String(secs).padStart(2, '0')}`;
   }, [sleepRemainingSec, sleepTimerMode]);
 
@@ -512,7 +555,7 @@ export function ReaderView({
     if (status !== 'ended' || endedChapterIndex !== chapterIndex) return;
 
     if (sleepTimerMode === 'chapter') {
-      setSleepTimerMode('off');
+      setSleepTimer({ mode: 'off', endsAt: null });
       setEndedChapterIndex(null);
       return;
     }
@@ -1365,8 +1408,10 @@ export function ReaderView({
             prefs={prefs}
             voices={voices}
             sleepTimerMode={sleepTimerMode}
+            sleepRemainingSec={sleepRemainingSec}
             sleepRemainingLabel={sleepRemainingLabel}
             onSleepTimerChange={handleSleepTimerChange}
+            onAdjustSleepTimer={handleAdjustSleepTimer}
             onChange={onUpdatePrefs}
             onOpenFullSettings={() => {
               setActivePopover(null);

@@ -24,14 +24,19 @@ import {
 import { formatVoiceLabel, getGroupedVoices, type VoiceGroup } from '../lib/voices';
 import { ToggleSwitch } from './ToggleSwitch';
 
-export type SleepTimerMode = 'off' | '15' | '30' | '45' | 'chapter';
+export const MAX_SLEEP_MINUTES = 180;
+export const SLEEP_STEP_MINUTES = 10;
+
+export type SleepTimerMode = 'off' | '15' | '30' | '60' | 'custom' | 'chapter';
 
 interface SettingsPopoverProps {
   prefs: ReaderPreferences;
   voices: KokoroVoiceInfo[];
   sleepTimerMode: SleepTimerMode;
+  sleepRemainingSec: number | null;
   sleepRemainingLabel: string | null;
-  onSleepTimerChange: (mode: SleepTimerMode) => void;
+  onSleepTimerChange: (mode: Exclude<SleepTimerMode, 'custom'>) => void;
+  onAdjustSleepTimer: (deltaMinutes: number) => void;
   onChange: (patch: Partial<ReaderPreferences>) => void;
   onOpenFullSettings: () => void;
   onClose?: () => void;
@@ -85,8 +90,10 @@ export function SettingsPopover({
   prefs,
   voices,
   sleepTimerMode,
+  sleepRemainingSec,
   sleepRemainingLabel,
   onSleepTimerChange,
+  onAdjustSleepTimer,
   onChange,
   onOpenFullSettings,
   onClose,
@@ -443,18 +450,50 @@ export function SettingsPopover({
           </div>
         </div>
 
-        {/* Sleep Timer */}
+        {/* Sleep Timer Stepper + Presets */}
         <div>
-          <div className="mb-1.5 flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--text-muted)' }}>
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
               <Moon className="h-3.5 w-3.5" style={{ color: sleepTimerMode !== 'off' ? 'var(--accent)' : 'var(--text-muted)' }} />
               <span>Sleep timer</span>
             </span>
-            {sleepRemainingLabel && (
-              <span className="font-mono text-[11px]" style={{ color: 'var(--accent)' }}>
-                {sleepRemainingLabel}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onAdjustSleepTimer(-SLEEP_STEP_MINUTES)}
+                disabled={sleepTimerMode === 'off' || sleepTimerMode === 'chapter'}
+                className="flex h-6 w-6 items-center justify-center rounded-md border transition hover:bg-white/10 disabled:opacity-30"
+                style={{ borderColor: 'var(--border-subtle)' }}
+                title={`Decrease by ${SLEEP_STEP_MINUTES} minutes`}
+                aria-label={`Decrease sleep timer by ${SLEEP_STEP_MINUTES} minutes`}
+              >
+                <Minus className="h-3 w-3" />
+              </button>
+              <span
+                className="min-w-[54px] text-center font-mono text-xs font-semibold"
+                style={{
+                  color: sleepTimerMode !== 'off' ? 'var(--accent)' : 'var(--text-muted)',
+                }}
+              >
+                {sleepTimerMode === 'chapter'
+                  ? 'End'
+                  : sleepRemainingLabel ?? 'Off'}
               </span>
-            )}
+              <button
+                type="button"
+                onClick={() => onAdjustSleepTimer(SLEEP_STEP_MINUTES)}
+                disabled={
+                  sleepRemainingSec !== null &&
+                  sleepRemainingSec >= MAX_SLEEP_MINUTES * 60
+                }
+                className="flex h-6 w-6 items-center justify-center rounded-md border transition hover:bg-white/10 disabled:opacity-30"
+                style={{ borderColor: 'var(--border-subtle)' }}
+                title={`Increase by ${SLEEP_STEP_MINUTES} minutes`}
+                aria-label={`Increase sleep timer by ${SLEEP_STEP_MINUTES} minutes`}
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+            </div>
           </div>
           <div
             className="grid grid-cols-5 gap-1 rounded-xl p-1"
@@ -465,9 +504,9 @@ export function SettingsPopover({
                 { id: 'off', label: 'Off' },
                 { id: '15', label: '15m' },
                 { id: '30', label: '30m' },
-                { id: '45', label: '45m' },
+                { id: '60', label: '1h' },
                 { id: 'chapter', label: 'End' },
-              ] as Array<{ id: SleepTimerMode; label: string }>
+              ] as Array<{ id: Exclude<SleepTimerMode, 'custom'>; label: string }>
             ).map((opt) => {
               const active = sleepTimerMode === opt.id;
               return (
