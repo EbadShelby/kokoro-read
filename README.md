@@ -46,12 +46,6 @@ docker compose up -d
 
 Open **http://localhost:3001** in your browser. *(Kokoro takes about 5 to 15 seconds on its first boot to load the model.)*
 
-To stop both containers later:
-
-```bash
-docker compose down
-```
-
 ### Option 2: Local Development (Node.js 20+)
 
 ```bash
@@ -61,6 +55,22 @@ npm run dev
 ```
 
 Open **http://localhost:5173** in your browser.
+
+## Managing the App
+
+Run these commands from the `kokoro-read` folder:
+
+| Action | Command |
+| :--- | :--- |
+| Start (CPU default) | `docker compose up -d` |
+| Restart | `docker compose restart` |
+| Stop | `docker compose down` |
+| Stop (GPU profile) | `docker compose --profile gpu down` |
+| Update & rebuild after `git pull` | `docker compose up -d --build` |
+| Switch from GPU back to CPU | `docker compose --profile gpu down && docker compose up -d` |
+| View live logs | `docker compose logs -f` |
+
+*(Your synced library, progress, bookmarks, and settings are stored in the `kokoro-read-data` Docker volume, so stopping, restarting, or rebuilding won't erase them. Only add `-v` to `docker compose down` if you intentionally want to wipe all saved server data.)*
 
 ## Using on Your Phone
 
@@ -81,7 +91,7 @@ docker compose --profile gpu up -d --no-deps kokoro-tts-gpu kokoro-read
 - **Linux (NVIDIA):** Install `nvidia-container-toolkit`, then run `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`. *(On Fedora with SELinux enforcing, also run `sudo setsebool -P container_use_devices on` if GPU access is blocked.)*
 - **macOS (Apple Silicon):** Docker cannot pass Metal/MPS to Linux containers. Use the CPU container, or run `Kokoro-FastAPI` natively (`./start-gpu_mac.sh`) and keep `http://localhost:8880` in Settings.
 
-*(Laptop tip: run `docker compose down` when finished reading on battery so your dedicated GPU can go back to sleep.)*
+*(Laptop tip: run `docker compose --profile gpu down` when finished reading on battery so your dedicated GPU can go back to sleep.)*
 
 ## Keyboard Shortcuts (Reader)
 
