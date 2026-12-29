@@ -7,6 +7,24 @@ import type {
 } from '../../shared/types';
 import { computeDocumentHash, DEFAULT_PREFERENCES } from './storage';
 
+const SYNC_CLIENT_ID =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `client-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+export function findMatchingServerSummary(
+  doc: Pick<SavedDocument, 'id' | 'contentHash' | 'chapters' | 'sourceType'>,
+  summaries: SyncDocumentSummary[],
+): SyncDocumentSummary | null {
+  const byId = summaries.find((s) => s.id === doc.id);
+  if (byId) return byId;
+  const hash =
+    doc.contentHash ||
+    (doc.chapters.length > 0 ? computeDocumentHash(doc as SavedDocument) : '');
+  if (!hash) return null;
+  return summaries.find((s) => s.contentHash === hash) ?? null;
+}
+
 export interface ReconcileResult {
   mergedDocs: SavedDocument[];
   docsToUpload: SavedDocument[];
@@ -214,9 +232,19 @@ export function reconcileLibraryWithServer(
   };
 }
 
-export async function fetchSyncState(): Promise<SyncStateResponse | null> {
+export async function fetchSyncState(
+  timeoutMs?: number,
+): Promise<SyncStateResponse | null> {
+  const controller = typeof timeoutMs === 'number' ? new AbortController() : null;
+  const timer =
+    controller && typeof timeoutMs === 'number'
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
   try {
-    const res = await fetch('/api/sync/state', { cache: 'no-store' });
+    const res = await fetch('/api/sync/state', {
+      cache: 'no-store',
+      signal: controller?.signal,
+    });
     if (!res.ok) return null;
     const data = (await res.json()) as SyncStateResponse;
     return {
@@ -229,6 +257,8 @@ export async function fetchSyncState(): Promise<SyncStateResponse | null> {
     };
   } catch {
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -247,30 +277,43 @@ export async function fetchSyncedDocument(id: string): Promise<SavedDocument | n
 export async function pushPreferencesToServer(
   preferences: ReaderPreferences,
   updatedAt: number,
-): Promise<boolean> {
+  options?: { live?: boolean },
+): Promise<{ ok: boolean; updatedAt?: number }> {
   try {
     const res = await fetch('/api/sync/preferences', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ preferences, updatedAt }),
+      body: JSON.stringify({
+        preferences,
+        updatedAt,
+        live: Boolean(options?.live),
+      }),
       keepalive: true,
     });
-    return res.ok;
+    if (!res.ok) return { ok: false };
+    const data = (await res.json().catch(() => null)) as { updatedAt?: number } | null;
+    return { ok: true, updatedAt: data?.updatedAt };
   } catch {
-    return false;
+    return { ok: false };
   }
 }
 
-export async function pushDocumentToServer(doc: SavedDocument): Promise<boolean> {
+export async function pushDocumentToServer(
+  doc: SavedDocument,
+): Promise<{ ok: boolean; summary?: SyncDocumentSummary }> {
   try {
     const res = await fetch(`/api/sync/documents/${encodeURIComponent(doc.id)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(doc),
     });
-    return res.ok;
+    if (!res.ok) return { ok: false };
+    const summary = (await res.json().catch(() => undefined)) as
+      | SyncDocumentSummary
+      | undefined;
+    return { ok: true, summary };
   } catch {
-    return false;
+    return { ok: false };
   }
 }
 
@@ -279,20 +322,32 @@ export async function pushProgressToServer(
   chapterIndex: number,
   wordIndex: number,
   updatedAt: number,
-): Promise<boolean> {
+  options?: { live?: boolean },
+): Promise<{ ok: boolean; notFound?: boolean; summary?: SyncDocumentSummary }> {
   try {
     const res = await fetch(
       `/api/sync/documents/${encodeURIComponent(id)}/progress`,
       {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chapterIndex, wordIndex, updatedAt }),
+        body: JSON.stringify({
+          chapterIndex,
+          wordIndex,
+          updatedAt,
+          live: Boolean(options?.live),
+          clientId: SYNC_CLIENT_ID,
+        }),
         keepalive: true,
       },
     );
-    return res.ok;
+    if (res.status === 404) return { ok: false, notFound: true };
+    if (!res.ok) return { ok: false };
+    const summary = (await res.json().catch(() => undefined)) as
+      | SyncDocumentSummary
+      | undefined;
+    return { ok: true, summary };
   } catch {
-    return false;
+    return { ok: false };
   }
 }
 
@@ -300,20 +355,29 @@ export async function pushBookmarksToServer(
   id: string,
   bookmarks: DocumentBookmark[],
   updatedAt: number,
-): Promise<boolean> {
+  options?: { live?: boolean },
+): Promise<{ ok: boolean; summary?: SyncDocumentSummary }> {
   try {
     const res = await fetch(
       `/api/sync/documents/${encodeURIComponent(id)}/bookmarks`,
       {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bookmarks, updatedAt }),
+        body: JSON.stringify({
+          bookmarks,
+          updatedAt,
+          live: Boolean(options?.live),
+        }),
         keepalive: true,
       },
     );
-    return res.ok;
+    if (!res.ok) return { ok: false };
+    const summary = (await res.json().catch(() => undefined)) as
+      | SyncDocumentSummary
+      | undefined;
+    return { ok: true, summary };
   } catch {
-    return false;
+    return { ok: false };
   }
 }
 

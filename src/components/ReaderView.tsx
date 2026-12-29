@@ -40,11 +40,18 @@ import {
 } from './SettingsPopover';
 import { TypographyPopover } from './TypographyPopover';
 
+export interface RemoteSyncPosition {
+  chapterIndex: number;
+  wordIndex: number;
+  updatedAt: number;
+}
+
 interface ReaderViewProps {
   document: SavedDocument;
   prefs: ReaderPreferences;
   voices: KokoroVoiceInfo[];
   autoStart?: boolean;
+  remoteSyncPosition?: RemoteSyncPosition | null;
   onUpdatePrefs: (patch: Partial<ReaderPreferences>) => void;
   onProgressChange: (chapterIndex: number, wordIndex: number) => void;
   onUpdateBookmarks: (bookmarks: DocumentBookmark[]) => void;
@@ -69,6 +76,7 @@ export function ReaderView({
   prefs,
   voices,
   autoStart = false,
+  remoteSyncPosition = null,
   onUpdatePrefs,
   onProgressChange,
   onUpdateBookmarks,
@@ -133,6 +141,9 @@ export function ReaderView({
   const pendingJumpWordRef = useRef<number | null>(null);
   const initialResumeConsumedRef = useRef<boolean>(false);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasUnsavedProgressRef = useRef<boolean>(false);
+  const suppressNextWordSaveRef = useRef<boolean>(false);
+  const lastAppliedRemoteTsRef = useRef<number>(doc.updatedAt || 0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const bookmarks = doc.bookmarks ?? [];
@@ -277,6 +288,7 @@ export function ReaderView({
     setBufferedEndWord(null);
     setErrorMsg(null);
     setIsFollowing(true);
+    hasUnsavedProgressRef.current = false;
 
     const engine = new KokoroAudioEngine({
       chapter,
@@ -295,6 +307,19 @@ export function ReaderView({
           else if (nextStatus === 'playing' || nextStatus === 'buffering') {
             setErrorMsg(null);
           }
+          // Flush pending progress immediately when pausing or reaching chapter end
+          // so switching to another device right away always sees the exact word.
+          if (
+            (nextStatus === 'paused' || nextStatus === 'ended') &&
+            hasUnsavedProgressRef.current
+          ) {
+            if (saveTimeoutRef.current) {
+              clearTimeout(saveTimeoutRef.current);
+              saveTimeoutRef.current = null;
+            }
+            hasUnsavedProgressRef.current = false;
+            onProgressChange(chapterIndex, engine.getCurrentWordIndex());
+          }
         },
         onWordChange: (wordIdx, chunkIdx) => {
           paintHighlights(wordIdx, chunkIdx, false);
@@ -309,8 +334,12 @@ export function ReaderView({
               : prev,
           );
 
+          if (suppressNextWordSaveRef.current) return;
+          hasUnsavedProgressRef.current = true;
           if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
           saveTimeoutRef.current = setTimeout(() => {
+            saveTimeoutRef.current = null;
+            hasUnsavedProgressRef.current = false;
             onProgressChange(chapterIndex, wordIdx);
           }, 900);
         },
@@ -342,8 +371,16 @@ export function ReaderView({
 
     return () => {
       cancelAnimationFrame(raf);
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-      onProgressChange(chapterIndex, engine.getCurrentWordIndex());
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+        saveTimeoutRef.current = null;
+      }
+      // Only flush on unmount if playback/seeking actually moved progress here;
+      // otherwise closing a stale tab would overwrite newer progress from another device.
+      if (hasUnsavedProgressRef.current) {
+        hasUnsavedProgressRef.current = false;
+        onProgressChange(chapterIndex, engine.getCurrentWordIndex());
+      }
       engine.dispose();
       engineRef.current = null;
     };
@@ -566,6 +603,11 @@ export function ReaderView({
     const timer = setTimeout(() => {
       setEndedChapterIndex(null);
       pendingAutoStartRef.current = true;
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+        saveTimeoutRef.current = null;
+      }
+      hasUnsavedProgressRef.current = false;
       setChapterIndex((prev) => {
         const next = Math.min(doc.chapters.length - 1, prev + 1);
         onProgressChange(next, 0);
@@ -580,6 +622,55 @@ export function ReaderView({
     onProgressChange,
     prefs.autoAdvanceChapter,
     sleepTimerMode,
+    status,
+  ]);
+
+  // Apply newer reading position synced from another device while this reader is paused/idle
+  useEffect(() => {
+    if (!remoteSyncPosition) return;
+    if (remoteSyncPosition.updatedAt <= lastAppliedRemoteTsRef.current) return;
+    lastAppliedRemoteTsRef.current = remoteSyncPosition.updatedAt;
+    if (status === 'playing' || status === 'buffering') return;
+
+    const targetChapter = Math.min(
+      Math.max(0, remoteSyncPosition.chapterIndex),
+      Math.max(0, doc.chapters.length - 1),
+    );
+    const targetChapterObj = doc.chapters[targetChapter];
+    const targetWord = Math.min(
+      Math.max(0, remoteSyncPosition.wordIndex),
+      Math.max(0, (targetChapterObj?.totalWords ?? 1) - 1),
+    );
+    const currentWord = engineRef.current?.getCurrentWordIndex() ?? currentWordDisplay;
+    if (targetChapter === chapterIndex && Math.abs(targetWord - currentWord) <= 1) {
+      return;
+    }
+
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+    }
+    hasUnsavedProgressRef.current = false;
+
+    if (targetChapter !== chapterIndex) {
+      pendingAutoStartRef.current = false;
+      pendingJumpWordRef.current = targetWord;
+      setChapterIndex(targetChapter);
+    } else {
+      suppressNextWordSaveRef.current = true;
+      engineRef.current?.seekToWord(targetWord);
+      suppressNextWordSaveRef.current = false;
+      setCurrentWordDisplay(targetWord);
+      scrollToWord(targetWord, 'instant');
+    }
+    showToast('Synced position from other device');
+  }, [
+    chapterIndex,
+    currentWordDisplay,
+    doc.chapters,
+    remoteSyncPosition,
+    scrollToWord,
+    showToast,
     status,
   ]);
 
@@ -677,18 +768,30 @@ export function ReaderView({
       setIsFollowing(true);
 
       if (bm.chapterIndex === chapterIndex) {
+        if (saveTimeoutRef.current) {
+          clearTimeout(saveTimeoutRef.current);
+          saveTimeoutRef.current = null;
+        }
+        hasUnsavedProgressRef.current = false;
         setCurrentWordDisplay(bm.wordIndex);
         onProgressChange(chapterIndex, bm.wordIndex);
         if (status === 'playing' || status === 'buffering') {
           void engineRef.current?.playFromWord(bm.wordIndex);
         } else {
+          suppressNextWordSaveRef.current = true;
           engineRef.current?.seekToWord(bm.wordIndex);
+          suppressNextWordSaveRef.current = false;
           scrollToWord(bm.wordIndex, 'smooth');
         }
         return;
       }
 
       if (bm.chapterIndex >= 0 && bm.chapterIndex < doc.chapters.length) {
+        if (saveTimeoutRef.current) {
+          clearTimeout(saveTimeoutRef.current);
+          saveTimeoutRef.current = null;
+        }
+        hasUnsavedProgressRef.current = false;
         pendingJumpWordRef.current = bm.wordIndex;
         pendingAutoStartRef.current = status === 'playing' || status === 'buffering';
         setChapterIndex(bm.chapterIndex);
@@ -790,6 +893,11 @@ export function ReaderView({
 
   const switchChapter = (nextIdx: number, shouldPlay = false) => {
     if (nextIdx < 0 || nextIdx >= doc.chapters.length) return;
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+    }
+    hasUnsavedProgressRef.current = false;
     pendingAutoStartRef.current =
       shouldPlay || status === 'playing' || status === 'buffering';
     setChapterIndex(nextIdx);

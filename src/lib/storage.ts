@@ -167,6 +167,11 @@ function writeProgressMap(map: ProgressMap): void {
   }
 }
 
+export function getDocumentProgress(docId: string): SavedProgressEntry | null {
+  const map = loadProgressMap();
+  return map[docId] ?? null;
+}
+
 /**
  * Ultra-fast O(1) progress persistence in localStorage so reading a 50+ chapter
  * EPUB never triggers heavy IndexedDB structured-clone writes during playback.

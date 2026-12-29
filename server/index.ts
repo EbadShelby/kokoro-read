@@ -84,6 +84,7 @@ app.put('/api/sync/preferences', async (c) => {
     const body = await c.req.json<{
       preferences?: ReaderPreferences;
       updatedAt?: number;
+      live?: boolean;
     }>();
     if (!body.preferences || typeof body.preferences !== 'object') {
       return c.json({ error: 'Field "preferences" is required' }, 400);
@@ -91,6 +92,7 @@ app.put('/api/sync/preferences', async (c) => {
     const saved = await syncStore.savePreferences(
       body.preferences,
       typeof body.updatedAt === 'number' ? body.updatedAt : Date.now(),
+      { live: Boolean(body.live) },
     );
     return c.json(saved);
   } catch (err) {
@@ -132,6 +134,8 @@ app.patch('/api/sync/documents/:id/progress', async (c) => {
       chapterIndex?: number;
       wordIndex?: number;
       updatedAt?: number;
+      live?: boolean;
+      clientId?: string;
     }>();
     if (
       typeof body.chapterIndex !== 'number' ||
@@ -144,6 +148,10 @@ app.patch('/api/sync/documents/:id/progress', async (c) => {
       body.chapterIndex,
       body.wordIndex,
       typeof body.updatedAt === 'number' ? body.updatedAt : Date.now(),
+      {
+        live: Boolean(body.live),
+        clientId: typeof body.clientId === 'string' ? body.clientId : undefined,
+      },
     );
     if (!summary) return c.json({ error: 'Document not found' }, 404);
     return c.json(summary);
@@ -159,6 +167,7 @@ app.patch('/api/sync/documents/:id/bookmarks', async (c) => {
     const body = await c.req.json<{
       bookmarks?: DocumentBookmark[];
       updatedAt?: number;
+      live?: boolean;
     }>();
     if (!Array.isArray(body.bookmarks)) {
       return c.json({ error: 'bookmarks array is required' }, 400);
@@ -167,6 +176,7 @@ app.patch('/api/sync/documents/:id/bookmarks', async (c) => {
       id,
       body.bookmarks,
       typeof body.updatedAt === 'number' ? body.updatedAt : Date.now(),
+      { live: Boolean(body.live) },
     );
     if (!summary) return c.json({ error: 'Document not found' }, 404);
     return c.json(summary);

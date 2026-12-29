@@ -92,4 +92,43 @@ describe('LocalSyncStore', () => {
       'Invalid document ID',
     );
   });
+
+  it('handles live cross-device progress despite clock drift while ignoring out-of-order same-client packets', async () => {
+    await store.upsertDocument(makeDoc('doc-sync', 'Synced Novel', 'h-sync'));
+
+    // Device A (clock 10 minutes fast) sends live progress at Ch 0, word 40
+    const fastClock = Date.now() + 10 * 60 * 1000;
+    const afterA = await store.updateProgress('doc-sync', 0, 40, fastClock, {
+      live: true,
+      clientId: 'laptop-1',
+    });
+    expect(afterA?.currentWordIndex).toBe(40);
+
+    // Delayed out-of-order packet from the SAME laptop session is rejected
+    const staleSameClient = await store.updateProgress(
+      'doc-sync',
+      0,
+      10,
+      fastClock - 5000,
+      { live: true, clientId: 'laptop-1' },
+    );
+    expect(staleSameClient?.currentWordIndex).toBe(40);
+
+    // Device B (phone with a slower clock) switches over and sends live progress at Ch 1, word 88
+    const slowClock = Date.now() - 5 * 60 * 1000;
+    const afterB = await store.updateProgress('doc-sync', 1, 88, slowClock, {
+      live: true,
+      clientId: 'phone-1',
+    });
+    expect(afterB?.currentChapterIndex).toBe(1);
+    expect(afterB?.currentWordIndex).toBe(88);
+    expect(afterB!.updatedAt).toBeGreaterThan(afterA!.updatedAt);
+
+    // Non-live offline reconciliation with a stale timestamp still cannot overwrite Ch 1, word 88
+    const staleReconcile = await store.updateProgress('doc-sync', 0, 5, 1500, {
+      live: false,
+    });
+    expect(staleReconcile?.currentChapterIndex).toBe(1);
+    expect(staleReconcile?.currentWordIndex).toBe(88);
+  });
 });

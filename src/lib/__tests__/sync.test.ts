@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SavedDocument, SyncStateResponse } from '../../../shared/types';
 import { getDocumentProgressPercent } from '../progress';
-import { reconcileLibraryWithServer } from '../sync';
+import { findMatchingServerSummary, reconcileLibraryWithServer } from '../sync';
 
 function makeLocalDoc(overrides: Partial<SavedDocument> = {}): SavedDocument {
   return {
@@ -96,5 +96,36 @@ describe('cross-device library reconciliation & summary progress', () => {
     expect(laptopStub?.isSummaryOnly).toBe(true);
     // 200 words from Ch 1 + 100 words in Ch 2 = 300 / 400 = 75%
     expect(getDocumentProgressPercent(laptopStub!)).toBe(75);
+  });
+
+  it('finds matching server summary by ID or contentHash for live reader sync', () => {
+    const summaries: SyncStateResponse['documents'] = [
+      {
+        id: 'canonical-id',
+        title: 'Book',
+        sourceType: 'epub',
+        contentHash: 'hash-match',
+        createdAt: 1000,
+        updatedAt: 9000,
+        currentChapterIndex: 1,
+        currentWordIndex: 75,
+        totalWords: 200,
+        chapterCount: 2,
+        chapterWordCounts: [100, 100],
+        bookmarks: [],
+      },
+    ];
+
+    const byId = findMatchingServerSummary(
+      makeLocalDoc({ id: 'canonical-id', contentHash: 'other-hash' }),
+      summaries,
+    );
+    expect(byId?.currentWordIndex).toBe(75);
+
+    const byHash = findMatchingServerSummary(
+      makeLocalDoc({ id: 'different-local-id', contentHash: 'hash-match' }),
+      summaries,
+    );
+    expect(byHash?.id).toBe('canonical-id');
   });
 });

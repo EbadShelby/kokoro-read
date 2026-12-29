@@ -53,6 +53,7 @@ export class LocalSyncStore {
   private readonly indexPath: string;
   private readonly prefsPath: string;
   private writeQueue: Promise<unknown> = Promise.resolve();
+  private lastLiveClient = new Map<string, { clientId: string; ts: number }>();
 
   constructor(dataDir?: string) {
     this.dataDir = path.resolve(dataDir || process.env.DATA_DIR || './data');
@@ -145,13 +146,20 @@ export class LocalSyncStore {
   public async savePreferences(
     preferences: ReaderPreferences,
     updatedAt = Date.now(),
+    options?: { live?: boolean },
   ): Promise<PersistedPreferences> {
     return this.enqueue(async () => {
       const existing = await this.readPreferencesFile();
-      if (existing && existing.updatedAt > updatedAt) {
+      if (!options?.live && existing && existing.updatedAt > updatedAt) {
         return existing;
       }
-      const payload: PersistedPreferences = { updatedAt, preferences };
+      const effectiveUpdatedAt = options?.live
+        ? Math.max(Date.now(), (existing?.updatedAt ?? 0) + 1)
+        : updatedAt;
+      const payload: PersistedPreferences = {
+        updatedAt: effectiveUpdatedAt,
+        preferences,
+      };
       await this.atomicWriteJson(this.prefsPath, payload);
       return payload;
     });
@@ -239,6 +247,7 @@ export class LocalSyncStore {
     chapterIndex: number,
     wordIndex: number,
     updatedAt = Date.now(),
+    options?: { live?: boolean; clientId?: string },
   ): Promise<SyncDocumentSummary | null> {
     const safeId = this.assertSafeId(id);
     return this.enqueue(async () => {
@@ -246,7 +255,26 @@ export class LocalSyncStore {
       const entry = index.documents.find((d) => d.id === safeId);
       if (!entry) return null;
 
-      if (entry.updatedAt > updatedAt) {
+      let effectiveUpdatedAt = updatedAt;
+      if (options?.live) {
+        if (options.clientId) {
+          const prevClient = this.lastLiveClient.get(safeId);
+          // Reject out-of-order delayed packets from the same session, while
+          // allowing live switches from another device regardless of clock drift.
+          if (
+            prevClient &&
+            prevClient.clientId === options.clientId &&
+            updatedAt < prevClient.ts
+          ) {
+            return entry;
+          }
+          this.lastLiveClient.set(safeId, {
+            clientId: options.clientId,
+            ts: updatedAt,
+          });
+        }
+        effectiveUpdatedAt = Math.max(Date.now(), entry.updatedAt + 1);
+      } else if (entry.updatedAt > updatedAt) {
         return entry;
       }
 
@@ -255,7 +283,7 @@ export class LocalSyncStore {
         Math.min(Math.max(0, entry.chapterCount - 1), chapterIndex),
       );
       entry.currentWordIndex = Math.max(0, wordIndex);
-      entry.updatedAt = updatedAt;
+      entry.updatedAt = effectiveUpdatedAt;
 
       index.documents.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       await this.atomicWriteJson(this.indexPath, index);
@@ -267,6 +295,7 @@ export class LocalSyncStore {
     id: string,
     bookmarks: DocumentBookmark[],
     updatedAt = Date.now(),
+    options?: { live?: boolean },
   ): Promise<SyncDocumentSummary | null> {
     const safeId = this.assertSafeId(id);
     return this.enqueue(async () => {
@@ -274,8 +303,14 @@ export class LocalSyncStore {
       const entry = index.documents.find((d) => d.id === safeId);
       if (!entry) return null;
 
+      if (!options?.live && entry.updatedAt > updatedAt) {
+        return entry;
+      }
+
       entry.bookmarks = bookmarks;
-      entry.updatedAt = Math.max(entry.updatedAt, updatedAt);
+      entry.updatedAt = options?.live
+        ? Math.max(Date.now(), entry.updatedAt + 1)
+        : Math.max(entry.updatedAt, updatedAt);
       index.documents.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       await this.atomicWriteJson(this.indexPath, index);
       return entry;
