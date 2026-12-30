@@ -185,4 +185,63 @@ describe('pronunciation rules & alignment projection', () => {
       'King Henry III reached SSS rank and did not stoop to good sleep.',
     );
   });
+
+  it('normalizes lowercase metric/time units without breaking currency, uppercase millions, or decades', () => {
+    const distanceDoc = createDocumentFromPaste(
+      'He jumped 12m over a 1m wall, ran 5km at 10m/s, and lifted 70kg.',
+    );
+    const distChunk = distanceDoc.chapters[0].chunks[0];
+    const distPrepared = prepareChunkForTts(distChunk, []);
+    expect(distPrepared.ttsText).toBe(
+      'He jumped 12 meters over a 1 meter wall, ran 5 kilometers at 10 meters per second, and lifted 70 kilograms.',
+    );
+
+    // Highlight projection maps "12 meters" cleanly back onto the single "12m" display token
+    const aligned = alignPreparedChunkTimings(
+      distChunk,
+      distPrepared,
+      [
+        { word: 'He', start: 0.0, end: 0.1 },
+        { word: 'jumped', start: 0.1, end: 0.3 },
+        { word: '12', start: 0.3, end: 0.5 },
+        { word: 'meters', start: 0.5, end: 0.8 },
+        { word: 'over', start: 0.8, end: 1.0 },
+        { word: 'a', start: 1.0, end: 1.1 },
+        { word: '1', start: 1.1, end: 1.2 },
+        { word: 'meter', start: 1.2, end: 1.4 },
+        { word: 'wall', start: 1.4, end: 1.7 },
+        { word: 'ran', start: 1.7, end: 1.9 },
+        { word: '5', start: 1.9, end: 2.0 },
+        { word: 'kilometers', start: 2.0, end: 2.4 },
+        { word: 'at', start: 2.4, end: 2.5 },
+        { word: '10', start: 2.5, end: 2.7 },
+        { word: 'meters', start: 2.7, end: 2.9 },
+        { word: 'per', start: 2.9, end: 3.0 },
+        { word: 'second', start: 3.0, end: 3.3 },
+        { word: 'and', start: 3.3, end: 3.4 },
+        { word: 'lifted', start: 3.4, end: 3.7 },
+        { word: '70', start: 3.7, end: 3.9 },
+        { word: 'kilograms', start: 3.9, end: 4.3 },
+      ],
+      'kokoro',
+      4.3,
+    );
+    // Token 2 is "12m", token 3 is "over"
+    expect(aligned[2]).toEqual({ globalIndex: 2, start: 0.3, end: 0.8 });
+    expect(aligned[3]).toEqual({ globalIndex: 3, start: 0.8, end: 1.0 });
+
+    const timeDoc = createDocumentFromPaste(
+      'It ended 10m ago after 2h 15m and 5m 30s (or 1h20m).',
+    );
+    expect(prepareChunkForTts(timeDoc.chapters[0].chunks[0], []).ttsText).toBe(
+      'It ended 10 minutes ago after 2 hours 15 minutes and 5 minutes 30 seconds (or 1 hour 20 minutes).',
+    );
+
+    const safeUnitsDoc = createDocumentFromPaste(
+      'She paid $12m and earned 15M views in the 1990s with a 2H sword and 5G.',
+    );
+    expect(prepareChunkForTts(safeUnitsDoc.chapters[0].chunks[0], []).ttsText).toBe(
+      'She paid $12m and earned 15M views in the 1990s with a 2H sword and 5G.',
+    );
+  });
 });

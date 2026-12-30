@@ -779,7 +779,7 @@ export function SettingsModal({
               <div>
                 <div className="text-sm font-medium">Ignore decorative symbols</div>
                 <div className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                  Skip dividers (===, ---, ***), box borders, stray symbols, and stretched shouts like AHHHHH while keeping math and currency
+                  Skip dividers (===, ---, ***), box borders, and stray symbols, and normalize shouts like AHHHHH and units like 12m while keeping math and currency
                 </div>
               </div>
               <ToggleSwitch

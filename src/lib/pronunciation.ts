@@ -44,9 +44,153 @@ export interface PrepareTtsOptions {
 
 const HAS_ALNUM_RE = /[\p{L}\p{N}]/u;
 const HAS_DIGIT_RE = /\d/;
+const CURRENCY_PREFIX_RE = /[$€£¥₱₩₹]/;
 // Box drawing, block elements, geometric shapes, misc symbols, dingbats, decorative CJK brackets
 const DECORATIVE_UNICODE_RE =
   /[\u2500-\u257F\u2580-\u259F\u25A0-\u25FF\u2600-\u26FF\u2700-\u27BF【】《》「」『』〔〕〈〉〖〗\[\]{}]/gu;
+
+const TIME_FOLLOW_WORDS = new Set([
+  'ago',
+  'later',
+  'left',
+  'remaining',
+  'cooldown',
+  'timer',
+  'countdown',
+  'earlier',
+]);
+
+const SIMPLE_UNITS: Record<string, [singular: string, plural: string]> = {
+  km: ['kilometer', 'kilometers'],
+  cm: ['centimeter', 'centimeters'],
+  mm: ['millimeter', 'millimeters'],
+  kg: ['kilogram', 'kilograms'],
+  mg: ['milligram', 'milligrams'],
+  ml: ['milliliter', 'milliliters'],
+  mL: ['milliliter', 'milliliters'],
+  min: ['minute', 'minutes'],
+  mins: ['minute', 'minutes'],
+  sec: ['second', 'seconds'],
+  secs: ['second', 'seconds'],
+  hr: ['hour', 'hours'],
+  hrs: ['hour', 'hours'],
+  mph: ['mile per hour', 'miles per hour'],
+  kph: ['kilometer per hour', 'kilometers per hour'],
+};
+
+const SLASH_UNITS: Record<string, [singular: string, plural: string]> = {
+  'km/h': ['kilometer per hour', 'kilometers per hour'],
+  'm/s': ['meter per second', 'meters per second'],
+};
+
+function stripOuterPunct(raw?: string): string {
+  if (!raw) return '';
+  return raw.replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, '');
+}
+
+function unitWord(numStr: string, pair: [string, string]): string {
+  return numStr === '1' ? pair[0] : pair[1];
+}
+
+/**
+ * Expands compact measurement & time tokens (e.g. "12m" -> "12 meters",
+ * "5km" -> "5 kilometers", "10m ago" -> "10 minutes ago", "2h30m" -> "2 hours 30 minutes")
+ * so Kokoro-FastAPI does not misread lowercase meters as "million" ("12m" -> "12 million"),
+ * while keeping currency ("$12m") and uppercase shorthand ("12M") untouched.
+ */
+export function normalizeUnitToken(
+  token: string,
+  prevRaw?: string,
+  nextRaw?: string,
+): string {
+  const edgeMatch = token.match(
+    /^([^a-zA-Z0-9]*)([0-9](?:[0-9.,\-–a-zA-Z/]*[a-zA-Z0-9])?)([^a-zA-Z0-9]*)$/,
+  );
+  if (!edgeMatch) return token;
+
+  const [, leading, core, trailing] = edgeMatch;
+  // Never rewrite currency values like "$12m", "€5m", "£2.5m"
+  if (CURRENCY_PREFIX_RE.test(leading)) return token;
+
+  // Compound time expressions like "2h30m", "5m30s", "1h20m15s"
+  const compoundTime = core.match(
+    /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/,
+  );
+  if (compoundTime) {
+    const [, h, m, s] = compoundTime;
+    const partCount = (h ? 1 : 0) + (m ? 1 : 0) + (s ? 1 : 0);
+    if (partCount >= 2) {
+      const parts: string[] = [];
+      if (h) parts.push(`${h} ${unitWord(h, ['hour', 'hours'])}`);
+      if (m) parts.push(`${m} ${unitWord(m, ['minute', 'minutes'])}`);
+      if (s) parts.push(`${s} ${unitWord(s, ['second', 'seconds'])}`);
+      return `${leading}${parts.join(' ')}${trailing}`;
+    }
+  }
+
+  // Slash rate units ("120km/h", "10m/s")
+  const slashMatch = core.match(
+    /^(\d+(?:,\d{3})*(?:\.\d+)?(?:[-–]\d+(?:,\d{3})*(?:\.\d+)?)?)(km\/h|m\/s)$/,
+  );
+  if (slashMatch) {
+    const [, num, unit] = slashMatch;
+    const pair = SLASH_UNITS[unit];
+    if (pair) {
+      return `${leading}${num} ${unitWord(num, pair)}${trailing}`;
+    }
+  }
+
+  // Simple numeric + unit suffix
+  const unitMatch = core.match(
+    /^(\d+(?:,\d{3})*(?:\.\d+)?(?:[-–]\d+(?:,\d{3})*(?:\.\d+)?)?)([a-zA-Z]+)$/,
+  );
+  if (!unitMatch) return token;
+
+  const [, num, unit] = unitMatch;
+  const prevClean = stripOuterPunct(prevRaw);
+  const nextClean = stripOuterPunct(nextRaw);
+  const nextLower = nextClean.toLowerCase();
+
+  // Lowercase "m": minutes in explicit time context ("2h 15m", "5m 30s", "10m ago"),
+  // otherwise meters ("12m" -> "12 meters", "1m" -> "1 meter"). Uppercase "12M" stays untouched.
+  if (unit === 'm') {
+    const prevIsHours = /^\d+(?:\.\d+)?(?:h|hr|hrs)$/i.test(prevClean) || /^hours?$/i.test(prevClean);
+    const nextIsSeconds = /^\d+(?:\.\d+)?(?:s|sec|secs)$/i.test(nextClean) || /^seconds?$/i.test(nextClean);
+    const isTimeContext =
+      prevIsHours || nextIsSeconds || TIME_FOLLOW_WORDS.has(nextLower);
+    const pair: [string, string] = isTimeContext
+      ? ['minute', 'minutes']
+      : ['meter', 'meters'];
+    return `${leading}${num} ${unitWord(num, pair)}${trailing}`;
+  }
+
+  // Lowercase "h" only in clear time context ("2h 30m", "2h ago"), not "2H sword"
+  if (unit === 'h') {
+    const nextIsMinutes =
+      /^\d+(?:\.\d+)?(?:m|min|mins)$/i.test(nextClean) || /^minutes?$/i.test(nextClean);
+    if (nextIsMinutes || TIME_FOLLOW_WORDS.has(nextLower)) {
+      return `${leading}${num} ${unitWord(num, ['hour', 'hours'])}${trailing}`;
+    }
+    return token;
+  }
+
+  // Lowercase "s" only when paired right after minutes ("5m 30s"), never breaking "1990s" or "20s"
+  if (unit === 's') {
+    const prevIsMinutes =
+      /^\d+(?:\.\d+)?(?:m|min|mins)$/i.test(prevClean) || /^minutes?$/i.test(prevClean);
+    if (prevIsMinutes) {
+      return `${leading}${num} ${unitWord(num, ['second', 'seconds'])}${trailing}`;
+    }
+    return token;
+  }
+
+  const pair = SIMPLE_UNITS[unit];
+  if (pair) {
+    return `${leading}${num} ${unitWord(num, pair)}${trailing}`;
+  }
+
+  return token;
+}
 
 const PROTECTED_REPEATED_TOKENS = new Set([
   'iii',
@@ -272,10 +416,10 @@ export function cleanTokenForSpeech(
 
   if (!s || !HAS_ALNUM_RE.test(s)) return '';
 
-  // Normalize stretched shouts & sounds ("ahhhhhh!", "AHHHHH", "haaaa", "nooooo!")
+  // Normalize stretched shouts ("ahhhhhh!", "haaaa") and compact units ("12m" -> "12 meters")
   return s
     .split(/\s+/)
-    .map((part) => normalizeElongatedWord(part))
+    .map((part) => normalizeUnitToken(normalizeElongatedWord(part), prevRaw, nextRaw))
     .join(' ');
 }
 
